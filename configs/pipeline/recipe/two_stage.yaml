@@ -1,0 +1,121 @@
+# @package pipeline
+# Two-stage recipe: a first clustering (`cwc_*`, "cleaning with clustering") is
+# labelled by an LLM with a category of the taxonomy, the messages of clusters with a
+# wanted topic are kept, and those are clustered again as in the one-stage recipe.
+# The classification step needs llm.model (LLM_MODEL_NAME and LLM_API_KEY in .env).
+defaults:
+  - /steps/embedding/sbert@steps.sbert
+  - /steps/dimred/umap@steps.cwc_umap
+  - /steps/dimred/umap@steps.umap
+  - /steps/clustering/hdbscan@steps.cwc_hdbscan
+  - /steps/clustering/hdbscan@steps.hdbscan
+  - /steps/representation/ctfidf@steps.ctfidf
+  - /steps/representation/classification@steps.classification
+  - /steps/selection/mmr@steps.cwc_mmr
+  - /steps/selection/mmr@steps.mmr
+  - /steps/filtering/messages_by_clusters@steps.cwc_filter
+  - /steps/filtering/messages_by_clusters@steps.noise_filter
+  - _self_
+
+steps:
+  sbert:
+    name: minilm
+    device: ${device}
+    input_artifacts:
+      messages: etl_output
+
+  cwc_umap:
+    name: cwc_umap
+    input_artifacts:
+      messages: etl_output
+      embeddings: minilm
+
+  cwc_hdbscan:
+    name: cwc_hdbscan
+    input_artifacts:
+      messages: etl_output
+      embeddings: cwc_umap
+
+  ctfidf:
+    name: cwc_ctfidf
+    seed_words: ${taxonomy.seed_words}
+    input_artifacts:
+      messages: etl_output
+      clusters: cwc_hdbscan
+
+  cwc_mmr:
+    name: cwc_mmr
+    input_artifacts:
+      clusters: cwc_hdbscan
+      messages: etl_output
+      embeddings: minilm
+
+  classification:
+    name: cwc_topic_classification
+    system_prompt: |
+      You are an expert analyst, respectful and honest, you are assistant me with cluster labeling.
+      Use provided below list of categories as anchor and assign only one category to current cluster, don't rename it, write name as is from this list.
+      If you can not assign topic then assign label Other. Think twice before labeling a cluster as Other.
+      Always return topic by calling {return_label} tool.
+    user_prompt: |
+      I have a cluster that contains the following documents:
+      [DOCUMENTS]
+
+      The cluster is described by the following keywords: [KEYWORDS].
+
+      Here is categories that should be in some of this documents:
+      [CATEGORIES]
+    keywords: cwc_ctfidf
+    documents: cwc_mmr
+    categories: ${taxonomy.categories}
+    input_artifacts:
+      clusters: cwc_hdbscan
+
+  cwc_filter:
+    name: cwc_filter
+    clusters_query: >
+      (`cwc_topic_classification:category_type` == "topics")
+      & (cluster_id != -1)
+      & (`cwc_topic_classification:topic` != "Other")
+    input_artifacts:
+      messages: etl_output
+      clusters: cwc_hdbscan
+
+  umap:
+    name: umap
+    input_artifacts:
+      messages: cwc_filter
+      embeddings: minilm
+
+  hdbscan:
+    name: hdbscan
+    input_artifacts:
+      messages: cwc_filter
+      embeddings: umap
+
+  mmr:
+    name: mmr
+    input_artifacts:
+      clusters: hdbscan
+      messages: cwc_filter
+      embeddings: minilm
+
+  noise_filter:
+    name: noise_filter
+    clusters_query: cluster_id != -1  # -1 is HDBSCAN's noise label
+    input_artifacts:
+      messages: cwc_filter
+      clusters: hdbscan
+
+execution_order:
+  - sbert
+  - cwc_umap
+  - cwc_hdbscan
+  - ctfidf
+  - cwc_mmr
+  - classification
+  - cwc_filter
+  - umap
+  - hdbscan
+  - mmr
+  - noise_filter

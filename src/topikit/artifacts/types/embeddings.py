@@ -1,0 +1,32 @@
+"""Embeddings artifact: one vector per row of the table it links to."""
+
+from collections.abc import Sequence
+from typing import Any, ClassVar
+
+import numpy as np
+from attrs import define
+
+from topikit.artifacts.base import Artifact, ArtifactConfig
+from topikit.artifacts.clients import NumpyClient
+from topikit.artifacts.clients.base import ArtifactClient
+from topikit.artifacts.factory import ArtifactFactory
+
+
+class EmbeddingsArtifactConfig(ArtifactConfig):
+    """Record of an array of embeddings."""
+
+    indices: list[int] | None = None
+
+
+@ArtifactFactory.register("embeddings")  # Outermost: attrs replaces the class below it.
+@define
+class EmbeddingsArtifact(Artifact[EmbeddingsArtifactConfig]):
+    """Array of embeddings in an .npy file."""
+
+    client: ClassVar[type[ArtifactClient[Any]]] = NumpyClient
+
+    def get_data(self, *, ids: Sequence[int] | np.ndarray | None = None) -> np.ndarray:
+        data = self.client.slice(self.client.load(self), self.config.indices)
+        if ids is not None:
+            data = data[ids]
+        return data

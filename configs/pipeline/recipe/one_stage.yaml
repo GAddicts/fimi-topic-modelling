@@ -1,0 +1,53 @@
+# @package pipeline
+# One-stage recipe: embed, reduce, cluster, pick representative messages per cluster,
+# then register the messages that are not noise as `noise_filter`.
+# Each step starts from its mirror in configs/steps/; below are its name, its inputs and
+# what this recipe changes.
+defaults:
+  - /steps/embedding/sbert@steps.sbert
+  - /steps/dimred/umap@steps.umap
+  - /steps/clustering/hdbscan@steps.hdbscan
+  - /steps/selection/mmr@steps.mmr
+  - /steps/filtering/messages_by_clusters@steps.noise_filter
+  - _self_
+
+steps:
+  sbert:
+    name: minilm
+    device: ${device}
+    input_artifacts:
+      messages: etl_output
+
+  umap:
+    name: umap
+    input_artifacts:
+      messages: etl_output
+      embeddings: minilm
+
+  hdbscan:
+    name: hdbscan
+    input_artifacts:
+      messages: etl_output
+      embeddings: umap
+
+  mmr:
+    name: mmr
+    nr_candidates: 200
+    input_artifacts:
+      clusters: hdbscan
+      messages: etl_output
+      embeddings: minilm
+
+  noise_filter:
+    name: noise_filter
+    clusters_query: cluster_id != -1  # -1 is HDBSCAN's noise label
+    input_artifacts:
+      messages: etl_output
+      clusters: hdbscan
+
+execution_order:
+  - sbert
+  - umap
+  - hdbscan
+  - mmr
+  - noise_filter

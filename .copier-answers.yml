@@ -1,0 +1,11 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: v1.1.0
+_src_path: gh:nuinashco/rnd-template
+author_email: ivan.havlytskyi@gmail.com
+author_name: Ivan Havlytskyi
+description: Highly-Modular alternative to BERTopic
+example: false
+package: topikit
+project_name: topikit
+python: '3.14'
+use_wandb: false

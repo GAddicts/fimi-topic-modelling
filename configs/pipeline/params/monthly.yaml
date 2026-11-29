@@ -1,0 +1,11 @@
+# @package pipeline
+# Cluster sizes for a month of messages, laid over a recipe. A step the recipe does not
+# have (`cwc_hdbscan` in one_stage) is ignored.
+steps:
+  cwc_hdbscan:
+    min_cluster_size: 12
+    min_samples: 4
+
+  hdbscan:
+    min_cluster_size: 30
+    min_samples: 6
