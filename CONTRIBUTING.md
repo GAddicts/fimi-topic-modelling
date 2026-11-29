@@ -234,5 +234,3 @@ the `gh` CLI, makes the squash commit the PR title alone.
 - ARC-8: optional and heavy packages are imported at module level with `lazy import` (PEP 810, Python 3.15), not
   inside functions; `lazy from` also breaks the import cycle between `artifacts/base.py` and its clients. `check-conventions` does not read the `lazy` keyword yet, but none of these packages is in its
   list of heavy modules, so nothing is ignored in `[tool.conventions]`.
-- LAY-3: `requires-python` is 3.15 for `lazy import`, while `.copier-answers.yml` still records 3.14; run
-  `uvx copier update --defaults --data python=3.15` after the first commit.
