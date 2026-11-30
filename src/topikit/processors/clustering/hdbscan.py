@@ -1,6 +1,5 @@
 """`hdbscan_clustering` step: clusters embeddings with HDBSCAN, on GPU with cuML."""
 
-import importlib.util
 from typing import Any, ClassVar, Literal
 
 import numpy as np
@@ -44,7 +43,7 @@ class HDBSCANClusteringConfig(TransformationProcessorConfig):
         default="eom", description="eom|leaf"
     )
     use_gpu: bool = Field(
-        default=True, description="true: cuML when it is installed, else hdbscan"
+        default=True, description="true: cuML when it imports, else hdbscan"
     )
 
     class InputArtifacts(Schema):
@@ -65,10 +64,13 @@ class HDBSCANClustering(TransformationProcessor[HDBSCANClusteringConfig]):
     requires: ClassVar[tuple[str, ...]] = ("hdbscan",)
 
     _model: Any = field(default=None, init=False)
+    _gpu: bool | None = field(default=None, init=False)
 
     @property
     def _use_gpu(self) -> bool:
-        return self.config.use_gpu and importlib.util.find_spec("cuml") is not None
+        if self._gpu is None:
+            self._gpu = self.config.use_gpu and _cuml_works()
+        return self._gpu
 
     @property
     def model(self) -> Any:
@@ -137,3 +139,12 @@ class HDBSCANClustering(TransformationProcessor[HDBSCANClusteringConfig]):
         model_path.parent.mkdir(parents=True, exist_ok=True)
         joblib.dump(self._model, model_path)
         self.collect_metadata("model_path", model_path)
+
+
+def _cuml_works() -> bool:
+    """Return whether cuML and CuPy import; an install without CUDA does not."""
+    try:
+        _ = cuml.__name__, cp.__name__
+    except ImportError, OSError:
+        return False
+    return True

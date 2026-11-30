@@ -5,6 +5,7 @@ from typing import Any, ClassVar, cast
 
 import numpy as np
 from attrs import define
+from pydantic import field_validator
 lazy import pandas as pd
 
 from nuikit.errors import DataError
@@ -18,12 +19,16 @@ from topikit.artifacts.factory import ArtifactFactory
 def read_links(table: pd.DataFrame, link_name: str) -> pd.DataFrame:
     """Return a link column of `table` as a frame: a row per table row, from 0.
 
-    A row without a link becomes a row of missing values.
+    A row without a link becomes a row of missing values. The frame always has the
+    column `id`, also for a table without rows or links.
     """
     records = [
         link if isinstance(link, Mapping) else {} for link in table[link_name].tolist()
     ]
-    return pd.DataFrame.from_records(records, index=range(len(records)))
+    links = pd.DataFrame.from_records(records, index=range(len(records)))
+    if "id" not in links:
+        links["id"] = np.nan
+    return links
 
 
 class TableArtifactConfig(ArtifactConfig):
@@ -31,6 +36,20 @@ class TableArtifactConfig(ArtifactConfig):
 
     columns: list[str] | None = None
     indices: list[int] | None = None
+
+    @field_validator("indices", mode="before")
+    @classmethod
+    def _row_numbers(cls, value: Any) -> Any:
+        """Take an array or an index of row numbers, in any order, as a sorted list.
+
+        Tables are read in row order, so the order given carries no meaning.
+        """
+        if value is None:
+            return None
+        numbers = value.tolist() if hasattr(value, "tolist") else list(value)
+        if len(set(numbers)) != len(numbers):
+            raise ValueError("indices name a row twice; list each row number once")
+        return sorted(numbers)
 
 
 @define
@@ -54,7 +73,7 @@ class TableArtifact[C: TableArtifactConfig](Artifact[C]):
         raw = self.client.load(self)
         if self.config.columns is not None:
             raw = raw[self.config.columns]
-        return self.client.slice(raw, self.config.indices).sort_index()
+        return self.client.slice(raw, self.config.indices)
 
     def resolve_fields(self, *, data: Any = None) -> None:
         columns, indices = self.config.columns, self.config.indices
@@ -76,12 +95,13 @@ class TableArtifact[C: TableArtifactConfig](Artifact[C]):
         merge_on: str | None = None,
         processor_name: str | None = None,
     ) -> None:
-        """Write new columns to the file, for this artifact's rows only.
+        """Write columns to the file, for this artifact's rows only.
 
         Without `merge_on`, each of `columns` has one value per row, in row order.
         With it, `merge_on` is one of `columns` and the others are joined on it.
         `processor_name` is the step that adds the columns, which are then named
-        `<processor_name>:<column>`.
+        `<processor_name>:<column>`. A column the file already has is overwritten
+        for these rows and kept for the others.
         """
         if merge_on is not None and merge_on not in columns:
             raise ValueError(
@@ -98,6 +118,12 @@ class TableArtifact[C: TableArtifactConfig](Artifact[C]):
         }
 
         df = self.client.load(self)
+        if not pd.Index(indices).isin(df.index).all():
+            raise DataError(
+                f"artifact {self.key} names rows that {self.path} does not have: "
+                "the file changed since the artifact was registered; restore it, "
+                "or rerun the step that wrote it"
+            )
         if merge_on is None:
             for name, values in named.items():
                 if len(values) != len(indices):
@@ -105,19 +131,29 @@ class TableArtifact[C: TableArtifactConfig](Artifact[C]):
                         f"column {name} has {len(values)} values "
                         f"for {len(indices)} rows"
                     )
-                df[name] = pd.Series(list(values), index=indices, dtype=object)
+            rows = {name: list(values) for name, values in named.items()}
         else:
             merge_df = pd.DataFrame({merge_on: columns[merge_on], **named})
-            new = [name for name in named if name not in df.columns]
             merged = df.loc[indices, [merge_on]].merge(
                 merge_df, on=merge_on, how="left"
             )
-            merged.index = indices
-            for name in new:
-                df[name] = merged[name]
+            rows = {name: merged[name].tolist() for name in named}
+
+        for name, values in rows.items():
+            column = (
+                df[name].astype(object)
+                if name in df.columns
+                else pd.Series(None, index=df.index, dtype=object)
+            )
+            column.loc[indices] = pd.Series(values, index=indices, dtype=object)
+            df[name] = column
 
         self.client.save(self, df)
-        self.config = self.config.model_copy(update={"columns": df.columns.tolist()})
+        # Only its own columns: a table shares its file with its subsets, and their
+        # links cover only their rows.
+        known = self.config.columns or []
+        added = [name for name in rows if name not in known]
+        self.config = self.config.model_copy(update={"columns": [*known, *added]})
 
 
 class MessagesArtifactConfig(TableArtifactConfig):
@@ -133,6 +169,11 @@ class MessagesArtifact(TableArtifact[MessagesArtifactConfig]):
 
     def resolve_fields(self, *, data: Any = None) -> None:
         super().resolve_fields(data=data)
+        if self.config.indices == []:
+            raise DataError(
+                f"messages artifact {self.name} at {self.path} has no rows; "
+                "fix its path under context.preload"
+            )
         columns = self.config.columns or []
         if self.config.text_column not in columns:
             raise DataError(

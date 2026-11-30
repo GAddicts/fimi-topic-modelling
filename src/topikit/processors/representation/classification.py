@@ -1,14 +1,17 @@
 """`cluster_classification` step: an LLM assigns each cluster one category."""
 
+import copy
+import re
 from collections.abc import Mapping, Sequence
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Self
 
 import structlog
 from attrs import define
-from pydantic import Field
+from pydantic import Field, field_validator, model_validator
 lazy from thefuzz import fuzz
 
 from nuikit.config import Schema
+from nuikit.errors import ConfigError, DataError
 
 from topikit.artifacts import ArtifactKey, ClustersArtifact
 from topikit.context import ProcessingContext
@@ -18,8 +21,7 @@ from topikit.processors.factory import ProcessorFactory
 
 log = structlog.stdlib.get_logger()
 
-# What the model answers when no category fits, and what a failed request counts as.
-FALLBACK_LABEL = "Other"
+_TAG = re.compile(r"\[(KEYWORDS|DOCUMENTS|CATEGORIES)\]")
 
 
 class CategoriesConfig(Schema):
@@ -33,6 +35,19 @@ class CategoriesConfig(Schema):
         "`category_type`; the step itself removes nothing"
     )
 
+    @model_validator(mode="after")
+    def _names_differ(self) -> Self:
+        names = [*self.topics, *self.topics_for_cleaning_with_clustering]
+        seen: set[str] = set()
+        for name in names:
+            if _normalize(name) in seen:
+                raise ValueError(
+                    f"category {name} is defined twice; names must differ by more "
+                    "than case and quotes, across both groups"
+                )
+            seen.add(_normalize(name))
+        return self
+
 
 class ClusterClassificationConfig(AugmentationProcessorConfig):
     """Settings of the `cluster_classification` step."""
@@ -44,7 +59,7 @@ class ClusterClassificationConfig(AugmentationProcessorConfig):
     tool_description: dict[str, Any] = Field(
         default={
             "name": "return_label",
-            "description": "Return a concise, human-readable topic label.",
+            "description": "Return the category of the cluster.",
             "parameters": {
                 "type": "object",
                 "properties": {"label": {"type": "string"}},
@@ -52,7 +67,8 @@ class ClusterClassificationConfig(AugmentationProcessorConfig):
                 "additionalProperties": False,
             },
         },
-        description="function the model must call, whose `label` argument is read",
+        description="function the model must call, whose `label` argument is read; "
+        "the step limits `label` to the category names with an `enum`",
     )
     keywords: str = Field(description="name of the step that added top_words")
     documents: str = Field(description="name of the step that added top_docs")
@@ -61,7 +77,15 @@ class ClusterClassificationConfig(AugmentationProcessorConfig):
         default=90,
         ge=0,
         le=100,
-        description="fuzz.ratio a label must exceed to count as a category",
+        description="least fuzz.ratio, ignoring case and quotes, at which a label "
+        "that is not a category name counts as the closest one",
+    )
+    max_failed_share: float = Field(
+        default=0.2,
+        ge=0,
+        le=1,
+        description="share of the LLM requests without a label above which the step "
+        "fails; below it, their clusters get no topic",
     )
 
     class InputArtifacts(Schema):
@@ -71,11 +95,25 @@ class ClusterClassificationConfig(AugmentationProcessorConfig):
 
     input_artifacts: InputArtifacts
 
+    @field_validator("tool_description")
+    @classmethod
+    def _has_a_label(cls, tool: dict[str, Any]) -> dict[str, Any]:
+        properties = tool.get("parameters", {}).get("properties", {})
+        if not isinstance(tool.get("name"), str) or "label" not in properties:
+            raise ValueError(
+                "tool_description needs a `name` and a `label` under "
+                "parameters.properties"
+            )
+        return tool
+
 
 @ProcessorFactory.register("cluster_classification")  # Outermost: attrs replaces it.
 @define
 class ClusterClassification(AugmentationProcessor[ClusterClassificationConfig]):
-    """Step that adds `topic` and `category_type` columns to the clusters table."""
+    """Step that adds `topic` and `category_type` columns to the clusters table.
+
+    A cluster whose request failed, or whose label is no category, gets neither.
+    """
 
     extra: ClassVar[str | None] = "llm"
     requires: ClassVar[tuple[str, ...]] = ("thefuzz",)
@@ -91,37 +129,66 @@ class ClusterClassification(AugmentationProcessor[ClusterClassificationConfig]):
             raise RuntimeError(f"step {self.name} was built without an LLM client")
         clusters_art = context.artifact_manager.get_table(input_keys["clusters"])
         clusters_df = clusters_art.get_data()
-        categories = self.config.categories
-        groups = categories.model_dump()
+        groups = self.config.categories.model_dump()
+        names = [name for topics in groups.values() for name in topics]
         description = "".join(describe_categories(topics) for topics in groups.values())
-        keywords = clusters_df[f"{self.config.keywords}:top_words"]
-        docs = clusters_df[f"{self.config.documents}:top_docs"]
+
+        wanted = {
+            "keywords": f"{self.config.keywords}:top_words",
+            "documents": f"{self.config.documents}:top_docs",
+        }
+        for setting, column in wanted.items():
+            if column not in clusters_df:
+                suffix = column.rpartition(":")[2]
+                there = [c for c in map(str, clusters_df.columns) if c.endswith(suffix)]
+                raise ConfigError(
+                    f"step {self.name}: {setting} names a step that added no "
+                    f"column {column}; the clusters have {', '.join(there) or 'none'}"
+                )
+        keywords = clusters_df[wanted["keywords"]].tolist()
+        docs = clusters_df[wanted["documents"]].tolist()
+        # A cluster that the keyword or document step did not see has nothing to
+        # show the model.
+        described = [
+            i
+            for i, (words, texts) in enumerate(zip(keywords, docs, strict=True))
+            if _is_listed(words) and _is_listed(texts)
+        ]
         prompts = [
             build_prompt(
                 self.config.user_prompt,
-                keywords=row_keywords,
-                docs=row_docs,
+                keywords=keywords[i],
+                docs=docs[i],
                 categories=description,
             )
-            for row_keywords, row_docs in zip(keywords, docs, strict=True)
+            for i in described
         ]
 
         answers = self.llm.call_tool(
             prompts,
             system_prompt=self.config.system_prompt,
-            tool=self.config.tool_description,
+            tool=limit_labels(self.config.tool_description, names),
         )
-
-        names = [name for topics in groups.values() for name in topics]
-        topics = [
-            match_topic(
-                (answer or {}).get("label", FALLBACK_LABEL),
-                names,
-                min_score=self.config.min_match_score,
+        if len(answers) != len(prompts):
+            raise RuntimeError(
+                f"the LLM client gave {len(answers)} answers to {len(prompts)} prompts"
             )
-            for answer in answers
-        ]
-        # None: the label matched no category, so the cluster has no type either.
+
+        labels = [(answer or {}).get("label") for answer in answers]
+        n_failed = sum(not isinstance(label, str) for label in labels)
+        if prompts and n_failed / len(prompts) > self.config.max_failed_share:
+            raise DataError(
+                f"step {self.name}: {n_failed} of {len(prompts)} requests to the LLM "
+                "gave no label, more than max_failed_share allows; see the "
+                "llm_request_failed warnings above, then run again"
+            )
+
+        topics: list[str | None] = [None] * len(clusters_df)
+        for i, label in zip(described, labels, strict=True):
+            if isinstance(label, str):
+                topics[i] = match_topic(
+                    label, names, min_score=self.config.min_match_score
+                )
         category_types = [
             next((group for group, members in groups.items() if topic in members), None)
             for topic in topics
@@ -136,8 +203,13 @@ class ClusterClassification(AugmentationProcessor[ClusterClassificationConfig]):
             processor_name=self.name,
         )
 
-        self.collect_metadata("n_failed_requests", sum(a is None for a in answers))
-        self.collect_metadata("n_unmatched_labels", sum(t is None for t in topics))
+        n_unmatched = sum(
+            isinstance(label, str) and topics[i] is None
+            for i, label in zip(described, labels, strict=True)
+        )
+        self.collect_metadata("n_failed_requests", n_failed)
+        self.collect_metadata("n_unmatched_labels", n_unmatched)
+        self.collect_metadata("n_undescribed_clusters", len(topics) - len(described))
         return None, context
 
 
@@ -152,20 +224,50 @@ def describe_categories(topics: Mapping[str, str]) -> str:
 def build_prompt(
     template: str, *, keywords: Sequence[str], docs: Sequence[str], categories: str
 ) -> str:
-    """Fill the [KEYWORDS], [DOCUMENTS] and [CATEGORIES] tags of `template`."""
-    numbered = "\n\n".join(f"{i} -- {doc}" for i, doc in enumerate(docs, start=1))
-    return (
-        template.replace("[KEYWORDS]", "[" + ", ".join(keywords) + "]")
-        .replace("[DOCUMENTS]", numbered)
-        .replace("[CATEGORIES]", categories)
-    )
+    """Fill the [KEYWORDS], [DOCUMENTS] and [CATEGORIES] tags of `template`.
+
+    A tag that a document or a keyword happens to contain stays as it is.
+    """
+    values = {
+        "KEYWORDS": "[" + ", ".join(keywords) + "]",
+        "DOCUMENTS": "\n\n".join(
+            f"{i} -- {doc}" for i, doc in enumerate(docs, start=1)
+        ),
+        "CATEGORIES": categories,
+    }
+    return _TAG.sub(lambda tag: values[tag.group(1)], template)
+
+
+def limit_labels(tool: Mapping[str, Any], names: Sequence[str]) -> dict[str, Any]:
+    """Return `tool` with its `label` argument limited to `names` by an `enum`."""
+    limited = copy.deepcopy(dict(tool))
+    limited["parameters"]["properties"]["label"]["enum"] = list(names)
+    return limited
 
 
 def match_topic(label: str, topics: Sequence[str], *, min_score: int) -> str | None:
-    """Return the topic closest to `label`; None if no fuzz.ratio tops `min_score`."""
-    best_match, best_score = None, min_score
+    """Return the topic `label` names, ignoring case, quotes and backticks.
+
+    A label that is no topic counts as the closest one whose fuzz.ratio reaches
+    `min_score`; None if there is none.
+    """
+    wanted = _normalize(label)
+    best_match, best_score = None, min_score - 1
     for topic in topics:
-        score = fuzz.ratio(label, topic)
+        name = _normalize(topic)
+        if name == wanted:
+            return topic
+        score = fuzz.ratio(wanted, name)
         if score > best_score:
             best_match, best_score = topic, score
     return best_match
+
+
+def _normalize(name: str) -> str:
+    """Return `name` as models vary it least: no quotes around it, one case."""
+    return name.strip().strip("`'\"").strip().rstrip(".").casefold()
+
+
+def _is_listed(cell: object) -> bool:
+    """Return whether a table cell holds a list of words or texts, not a gap."""
+    return cell is not None and not isinstance(cell, float)

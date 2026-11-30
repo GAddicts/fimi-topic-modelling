@@ -9,7 +9,7 @@ log_format: "auto"  # auto|console|json; auto: console in a terminal, JSON other
 device: "cpu"  # cpu|cuda|mps; recipes pass it to the embedding step
 context:
   preload: {}  # artifacts that exist before the run, by kind; each has a name, a path and its kind's fields; steps rewrite a preloaded table's file to add columns
-  checkpoint: null  # pipeline_checkpoint.json whose artifacts and run directory the steps continue from, instead of preload; steps it already ran run again unless `enabled: false`; a new runs/<run_name>/ still gets config.yaml and run.json; null: start fresh
+  checkpoint: null  # pipeline_checkpoint.json whose artifacts and run directory the steps continue from, instead of preload; steps it already ran run again and overwrite their output unless `enabled: false`; a new runs/<run_name>/ gets only config.yaml and run.json; null: start fresh
 
 llm:
   model: null  # null: no LLM, steps that call one are refused

@@ -3,7 +3,7 @@
 from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
-from pydantic import Field, NonNegativeInt, PositiveInt, SecretStr
+from pydantic import Field, NonNegativeInt, PositiveInt, SecretStr, field_validator
 
 from nuikit.config import Schema
 
@@ -28,6 +28,12 @@ class LLMConfig(Schema):
         "timeouts, 408, 409, 429 and 5xx",
     )
 
+    @field_validator("model", "base_url", "api_key", mode="before")
+    @classmethod
+    def _empty_is_unset(cls, value: Any) -> Any:
+        """Read an empty value, such as `LLM_API_KEY=` in .env, as not set."""
+        return None if value == "" else value
+
 
 class LLMClient(Protocol):
     """Chat model that answers each prompt by calling one tool."""
@@ -50,5 +56,5 @@ class LLMClient(Protocol):
         ...
 
     def check(self) -> None:
-        """Raise ConfigError if the model cannot be reached with the configured key."""
+        """Raise ConfigError unless the model answers a request with a tool call."""
         ...

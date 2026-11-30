@@ -39,8 +39,10 @@ class ProcessorConfig(KindConfig, ABC):
     """
 
     name: str = Field(
-        description="names the step's output artifact, the columns it adds "
-        "and its folder in the run directory"
+        pattern=r"^[A-Za-z0-9_-]+$",
+        description="letters, digits, _ and -; names the step's output artifact, "
+        "the columns it adds and, for a step that writes files, its folder in the "
+        "run directory",
     )
     enabled: bool = True
 

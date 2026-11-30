@@ -31,11 +31,13 @@ to release tags. A cloud session loads no plugins; there AGENTS.md sends Claude 
 
 1. Put a copy of your messages at `data/messages.parquet`, with a `text` column, or point `context.preload` in
    `configs/run.yaml` at another file and column. Steps add columns to this file, so never preload the only copy.
+   Rows are identified by their position: an index saved with the file is not kept, and a named one becomes a
+   column.
 2. Run: `uv run topikit-run`, overriding anything Hydra-style:
    `uv run topikit-run pipeline/recipe=two_stage pipeline/params=weekly device=cuda run_name=baseline`.
 3. Results land in `runs/<run_name>/`: the resolved `config.yaml` (secrets masked), `run.json` (git SHA, dirty flag,
-   argv, start time), a folder per step with its artifact and fitted model, `pipeline_checkpoint.json` and
-   `metadata/ml.json`.
+   argv, start time), a folder per step that writes an artifact, with its fitted model, `pipeline_checkpoint.json`
+   and `metadata/ml.json`, which is also written when a step fails.
 4. Before committing: `make check`.
 
 A sweep needs a run name that differs for each job:
@@ -61,14 +63,18 @@ A run executes the steps of a recipe in order. Each step reads artifacts by name
 | `messages_by_clusters_filtering` | keeps the messages of clusters a query picks | |
 | `messages_by_link_filtering` | keeps the messages whose link fields pass a query | |
 
-`uv sync --extra <name>` installs one extra and `--all-extras` all of them; a step whose extra is missing says which
-to install before the run starts. UMAP and HDBSCAN use cuML on a GPU when it is installed (`use_gpu`). The
-`two_stage` recipe needs `LLM_MODEL_NAME` and `LLM_API_KEY` in `.env` (`LLM_BASE_URL` for an OpenAI-compatible
-endpoint), and a taxonomy of your own.
+`uv sync --extra <name>` installs the named extras and removes the others, so name every one a pipeline needs in
+one command (`uv sync --extra sbert --extra umap --extra hdbscan`), or use `--all-extras`; before a run starts, the
+steps whose packages are missing are listed with that command. UMAP and HDBSCAN use cuML on a GPU when it imports
+(`use_gpu`), whatever `device` says. With the same `seed`, messages and machine, a run gives the same clusters:
+recipes pass the seed to UMAP, which then works on one core (`random_state: null` trades that for speed).
 
-A run composes four choices:
+The `two_stage` recipe needs `LLM_MODEL_NAME` and `LLM_API_KEY` in `.env` (`LLM_BASE_URL` for an OpenAI-compatible
+endpoint), a model that supports forced tool calls, and a taxonomy of your own.
 
-| group | selects | options |
+A run composes three groups and `device`:
+
+| group or key | selects | options |
 |---|---|---|
 | `pipeline/recipe` | the steps and their order | `one_stage`, `two_stage` |
 | `pipeline/params` | cluster sizes for an amount of messages, laid over the recipe | `daily`, `weekly`, `monthly` |
@@ -79,7 +85,8 @@ A run composes four choices:
 `uv run topikit-run '~pipeline/recipe' '~pipeline/params' +pipeline/custom=example-inline`.
 
 To resume, set `context.checkpoint=runs/<run_name>/pipeline_checkpoint.json` and switch the finished steps off with
-`pipeline.steps.<key>.enabled=false`; the steps write to that checkpoint's directory, and a new `runs/<run_name>/` still records the config.
+`pipeline.steps.<key>.enabled=false`; what a resumed or failed run writes is under
+[Main run](CONTRIBUTING.md#main-run).
 
 ## Commands
 

@@ -2,8 +2,10 @@
 
 from attrs import define
 from pydantic import Field
+lazy import pandas as pd
 
 from nuikit.config import Schema
+from nuikit.errors import ConfigError
 
 from topikit.artifacts import ArtifactKey, MessagesArtifact
 from topikit.artifacts.types.dataframes import read_links
@@ -16,7 +18,6 @@ from topikit.processors.factory import ProcessorFactory
 class MessagesByLinkFilteringConfig(AugmentationProcessorConfig):
     """Settings of the `messages_by_link_filtering` step."""
 
-    # TODO: validate the format here; a wrong name fails only when the step runs.
     link_name: str = Field(
         description="link column of the messages table, `<step name>:<artifact kind>`"
     )
@@ -47,7 +48,25 @@ class MessagesByLinkFiltering(FilteringProcessor[MessagesByLinkFilteringConfig])
             input_keys["messages"], return_data=True
         )
 
-        mask = read_links(df, self.config.link_name).eval(self.config.query)
+        if self.config.link_name not in df:
+            raise ConfigError(
+                f"step {self.name}: the messages have no link column "
+                f"{self.config.link_name}; they have "
+                f"{', '.join(c for c in map(str, df.columns) if ':' in c) or 'none'}"
+            )
+        links = read_links(df, self.config.link_name)
+        try:
+            mask = links.eval(self.config.query)
+        except Exception as e:
+            raise ConfigError(
+                f"step {self.name}: query `{self.config.query}` cannot be read: {e}; "
+                f"the link has the fields {', '.join(map(str, links.columns))}"
+            ) from e
+        if not (isinstance(mask, pd.Series) and mask.dtype == bool):
+            raise ConfigError(
+                f"step {self.name}: query `{self.config.query}` must give true or "
+                "false per message, such as `proba > 0.5`"
+            )
         kept = df.index[mask.to_numpy()].tolist()
 
         self.collect_metadata("in_messages", len(df))

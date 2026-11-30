@@ -114,3 +114,63 @@ def test_links_read_as_one_row_per_table_row_with_gaps_for_unlinked_rows():
         [False, True, False],
         [0, 1, 2],
     )
+
+
+def test_merged_column_written_again_replaces_the_earlier_values(tmp_path):
+    artifact = _table(tmp_path, pd.DataFrame({"cluster_id": [0, 1]}))
+    artifact.add_columns(
+        {"cluster_id": [0, 1], "topic": ["old0", "old1"]},
+        merge_on="cluster_id",
+        processor_name="s",
+    )
+
+    artifact.add_columns(
+        {"cluster_id": [0, 1], "topic": ["new0", "new1"]},
+        merge_on="cluster_id",
+        processor_name="s",
+    )
+
+    assert artifact.get_data()["s:topic"].tolist() == ["new0", "new1"]
+
+
+def test_column_written_for_a_subset_keeps_the_values_of_the_other_rows(tmp_path):
+    artifact = _table(tmp_path, pd.DataFrame({"cluster_id": [0, 1, 2]}))
+    artifact.add_columns({"n": [10, 11, 12]}, processor_name="s")
+    subset: Any = ArtifactFactory.clone(artifact, name="sub", indices=[1])
+
+    subset.add_columns({"n": [99]}, processor_name="s")
+
+    assert artifact.get_data()["s:n"].tolist() == [10, 99, 12]
+
+
+def test_column_added_through_a_subset_does_not_appear_on_the_whole_table(tmp_path):
+    artifact = _table(tmp_path, pd.DataFrame({"cluster_id": [0, 1, 2]}))
+    subset: Any = ArtifactFactory.clone(artifact, name="sub", indices=[1])
+    subset.add_columns({"x": [1]}, processor_name="s")
+
+    artifact.add_columns({"y": [1, 2, 3]}, processor_name="s")
+
+    assert (artifact.get_data().columns.tolist(), subset.config.columns) == (
+        ["cluster_id", "s:y"],
+        ["cluster_id", "s:x"],
+    )
+
+
+def test_rows_that_the_file_no_longer_has_are_a_data_error(tmp_path):
+    artifact = _table(tmp_path, pd.DataFrame({"cluster_id": [0, 1]}), indices=[0, 7])
+
+    with pytest.raises(DataError, match="does not have"):
+        artifact.add_columns({"x": [1, 2]})
+
+
+def test_messages_table_without_rows_is_a_data_error(tmp_path):
+    with pytest.raises(DataError, match="no rows"):
+        _table(
+            tmp_path, pd.DataFrame({"text": pd.Series([], dtype=str)}), kind="messages"
+        )
+
+
+def test_links_of_a_table_without_rows_still_have_an_id_column():
+    table = pd.DataFrame({"a:clusters": pd.Series([], dtype=object)})
+
+    assert read_links(table, "a:clusters").columns.tolist() == ["id"]

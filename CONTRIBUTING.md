@@ -31,7 +31,7 @@ flowchart TD
         cli --> config --> builder --> pipeline --> processors --> context --> artifacts
         processors --> collectors
         processors --> llm
-        artifacts --> paths
+        cli --> paths
     end
     nuikit["nuikit<br/>config, configgen, registry, errors,<br/>logging, runs, seeding"]:::kit
     project --> nuikit
@@ -48,7 +48,10 @@ config that a checkpoint records; the manager keeps a pool per kind and links a 
 rows of its parent table through a column named `<step name>:<artifact kind>`. A step is one of three kinds of
 processor: a transformation writes a new artifact and links it, a filtering registers a subset of its primary input,
 and an augmentation adds columns to it. Inside a step the deciding part is a plain function where there is one
-(`select_representative_docs`, `extract_top_words`, `build_prompt`, `match_topic`); the class around it does the I/O.
+(`select_representative_docs`, `extract_top_words`, `build_prompt`, `limit_labels`, `match_topic`); the class around
+it does the I/O. A table's rows are identified by their position in its file, which the parquet client restores on
+every read; a subset is a list of row numbers on the same file, and a step that writes columns for a subset leaves
+the other rows as they are.
 
 `topikit` holds this project's code and nothing else. Each seam keeps the two colours apart,
 so a dry run can execute the pure half for real.
@@ -79,20 +82,27 @@ sequenceDiagram
     participant pipeline as Pipeline
     run->>nuikit: MainConfig.from_hydra(cfg) validates the composed config, each step by its kind
     run->>nuikit: configure_logging, then seed_everything
-    run->>builder: build() makes every step, refusing a missing extra or LLM
+    run->>builder: build() makes every step, reads the preloaded files or the checkpoint, checks each input
     run->>nuikit: start_run writes config.yaml and run.json into runs/run_name/
-    run->>builder: build_context(run_dir) preloads artifacts, or loads a checkpoint
+    run->>builder: build_context(run_dir) returns the context of what build() read
     run->>pipeline: execute(context)
     loop each enabled step
         pipeline->>pipeline: checkpoint, then step.execute and step.save
     end
-    run->>run: metadata/ml.json
+    run->>run: metadata/ml.json, also when a step failed
 ```
 
 A run that resumes (`context.checkpoint`) keeps writing to the directory its checkpoint records, while a new
 `runs/<run_name>/` still gets `config.yaml` and `run.json`; the steps to skip are switched off with
-`enabled: false`. Before any step runs, the builder refuses a step whose input nothing earlier provides, a missing
-extra, and an LLM that does not answer. Table artifacts are changed in place: a step that links or augments a table
+`enabled: false` (`+pipeline.steps.<key>.enabled=false` for an inline pipeline, which does not spell `enabled`
+out), and the others overwrite their output there and add their entries to its `metadata/ml.json`. A cluster whose
+LLM request failed gets no topic; the classification step stops the run when more than `max_failed_share` of its
+requests failed, and a filter that keeps no messages stops it as well. Before the run directory exists, the builder refuses
+missing packages (naming every extra at once), a preloaded file or checkpoint that is not there, a step whose input
+no earlier writing or filtering step and no starting artifact provides, and an LLM that does not answer a forced
+tool call; the LLM client is only built when a step that runs calls it. Column names that steps pass to each other
+(`link_name`, `keywords`, `documents`, the columns of a query) are checked when the step runs. Table artifacts are
+changed in place: a step that links or augments a table
 rewrites its parquet file, the preloaded messages file included, so preload a copy of raw data.
 
 ## Repository layout
@@ -227,8 +237,6 @@ the `gh` CLI, makes the squash commit the PR title alone.
   that the builder calls, as in the ported pipeline, because a family item is built from its config alone.
 - RUN-6: steps add columns to table artifacts in place, the preloaded messages file included. Preload a copy.
 - RUN-7: embeddings are single arrays saved as `.npy`, not NPZ.
-- RUN-2: UMAP gets no `random_state` and draws from NumPy's global state, which `seed_everything` seeds; passing
-  one would also switch off its parallelism.
 - LAY-5: the cuML GPU backend has no extra: RAPIDS is installed from its own index for a given CUDA version.
 - STY-6: the metadata key `execution_time_seconds` keeps the spelling of the ported pipeline's `ml.json`.
 - ARC-8: optional and heavy packages are imported at module level with `lazy import` (PEP 810, Python 3.15), not

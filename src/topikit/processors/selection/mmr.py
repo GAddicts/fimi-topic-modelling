@@ -1,11 +1,11 @@
 """`mmr_message_selection` step: picks representative, diverse messages per cluster."""
 
 from collections.abc import Callable
-from typing import Any, cast
+from typing import Any, Self, cast
 
 import numpy as np
 from attrs import define
-from pydantic import Field, PositiveInt
+from pydantic import Field, PositiveInt, model_validator
 lazy import pandas as pd
 lazy from scipy.spatial.distance import cdist
 
@@ -37,6 +37,15 @@ class MMRMessageSelectionConfig(AugmentationProcessorConfig):
         default=0.5, ge=0, le=1, description="0: only relevance; 1: only diversity"
     )
     metric: str = Field(default="cosine", description="any scipy cdist metric")
+
+    @model_validator(mode="after")
+    def _enough_candidates(self) -> Self:
+        if self.nr_candidates < self.nr_docs:
+            raise ValueError(
+                f"nr_candidates ({self.nr_candidates}) must be at least nr_docs "
+                f"({self.nr_docs}): texts are selected among the candidates"
+            )
+        return self
 
     class InputArtifacts(Schema):
         """Artifacts the step reads."""

@@ -59,3 +59,22 @@ def test_file_that_is_not_a_checkpoint_is_a_data_error(tmp_path):
 
     with pytest.raises(DataError, match="not a pipeline checkpoint"):
         ProcessingContext.load_checkpoint(path)
+
+
+def test_checkpoint_with_an_artifact_that_cannot_be_restored_is_a_data_error(embedded):
+    embedded.save_checkpoint()
+    path = embedded.get_checkpoint_path()
+    content = json.loads(path.read_text())
+    del content["artifact_manager"]["embeddings"][0]["path"]
+    path.write_text(json.dumps(content))
+
+    with pytest.raises(DataError, match="cannot be restored"):
+        ProcessingContext.load_checkpoint(path)
+
+
+def test_saving_a_checkpoint_leaves_no_partial_file_behind(context):
+    context.save_checkpoint()
+
+    assert [p.name for p in context.working_dir.iterdir()] == [
+        "pipeline_checkpoint.json"
+    ]

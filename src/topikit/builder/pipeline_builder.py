@@ -17,7 +17,7 @@ from nuikit.config import Schema
 from nuikit.errors import ConfigError
 from nuikit.registry import KindConfig
 
-from topikit.artifacts import ArtifactFactory, ArtifactKey, ArtifactManager
+from topikit.artifacts import ArtifactFactory, ArtifactManager
 from topikit.artifacts.base import ArtifactConfig
 from topikit.collectors import MetadataCollector
 from topikit.context import ProcessingContext
@@ -40,9 +40,9 @@ class PipelineConfig(Schema):
         description="step configs by a key of your choice; `kind` picks the step",
     )
     execution_order: list[str] = Field(
-        default=[],
-        description="keys of steps, not their names; a step left out does not run "
-        "and is not validated",
+        min_length=1,
+        description="keys of steps, not their names, each once; a step left out "
+        "does not run and is not validated",
     )
 
     @model_validator(mode="before")
@@ -55,21 +55,61 @@ class PipelineConfig(Schema):
         """
         if not isinstance(data, Mapping):
             return data
-        steps, order = data.get("steps"), data.get("execution_order")
-        if not isinstance(steps, Mapping) or not isinstance(order, Sequence):
+        steps, order = data.get("steps", {}), data.get("execution_order")
+        if (
+            not isinstance(steps, Mapping)
+            or not isinstance(order, Sequence)
+            or isinstance(order, str)
+        ):
             return data
-        kept = {key: step for key, step in steps.items() if key in order}
-        return {**data, "steps": kept}
-
-    @model_validator(mode="after")
-    def _order_names_steps(self) -> Self:
-        unknown = [key for key in self.execution_order if key not in self.steps]
+        unknown = [key for key in order if key not in steps]
         if unknown:
             raise ValueError(
-                f"execution_order names {', '.join(unknown)}, which pipeline.steps "
-                f"does not define; its keys are {', '.join(self.steps) or 'none'}"
+                f"execution_order names {', '.join(map(str, unknown))}, which "
+                f"pipeline.steps does not define; its keys are "
+                f"{', '.join(map(str, steps)) or 'none'}"
+            )
+        repeated = sorted({str(key) for key in order if order.count(key) > 1})
+        if repeated:
+            raise ValueError(
+                f"execution_order names {', '.join(repeated)} more than once; "
+                "to run a step twice, define it twice under different keys and names"
+            )
+        for key in order:
+            step = steps[key]
+            has_kind = isinstance(step, KindConfig) or (
+                isinstance(step, Mapping) and step.get("kind")
+            )
+            if not has_kind:
+                raise ValueError(
+                    f"pipeline.steps.{key} has no `kind`: only a params file or an "
+                    "override defines it, not the recipe; define the step, or take "
+                    f"{key} out of execution_order"
+                )
+        return {**data, "steps": {key: steps[key] for key in order}}
+
+    @model_validator(mode="after")
+    def _names_differ(self) -> Self:
+        keys_by_name: dict[str, list[str]] = {}
+        for key, step in self.steps.items():
+            keys_by_name.setdefault(step.name, []).append(key)
+        shared = {name: keys for name, keys in keys_by_name.items() if len(keys) > 1}
+        if shared:
+            name, keys = next(iter(shared.items()))
+            raise ValueError(
+                f"steps {' and '.join(keys)} share the name {name}: a name is a "
+                "step's folder, its artifact and the prefix of its columns; rename "
+                "one of them"
             )
         return self
+
+    @property
+    def uses_llm(self) -> bool:
+        """Whether a step that runs calls the LLM."""
+        return any(
+            step.enabled and ProcessorFactory.get_class(step.kind).uses_llm
+            for step in self.steps.values()
+        )
 
 
 class ContextConfig(Schema):
@@ -85,8 +125,8 @@ class ContextConfig(Schema):
         default=None,
         description="pipeline_checkpoint.json whose artifacts and run directory "
         "the steps continue from, instead of preload; steps it already ran run again "
-        "unless `enabled: false`; a new runs/<run_name>/ still gets config.yaml and "
-        "run.json; null: start fresh",
+        "and overwrite their output unless `enabled: false`; a new runs/<run_name>/ "
+        "gets only config.yaml and run.json; null: start fresh",
     )
 
     @field_validator("preload", mode="before")
@@ -95,6 +135,12 @@ class ContextConfig(Schema):
         """Validate each entry against the config of the kind it is listed under."""
         if not isinstance(data, Mapping):
             return data
+        for kind, entries in data.items():
+            if isinstance(entries, Mapping | str) or not isinstance(entries, Sequence):
+                raise ValueError(
+                    f"preload.{kind} must be a list of artifacts, "
+                    "each with a name and a path"
+                )
         return {
             kind: [
                 ArtifactFactory.validate(
@@ -116,30 +162,57 @@ class PipelineBuilder:
     llm: LLMClient | None = None
     processors: list[Processor[Any]] = field(factory=list, init=False)
     metadata_collector: MetadataCollector = field(factory=MetadataCollector, init=False)
+    # What the run starts from, read once: a checkpoint's context, or the preload.
+    _resumed: ProcessingContext | None = field(default=None, init=False)
+    _preloaded: ArtifactManager | None = field(default=None, init=False)
 
     def build(self) -> Pipeline:
-        """Build every step of `execution_order`; fails before any step runs."""
+        """Build every step of `execution_order`; fails before any step runs.
+
+        It reads the checkpoint or the preloaded files, so that a missing file or
+        a step whose input nothing provides is refused here.
+        """
+        self.processors = []
         for key in self.pipeline.execution_order:
             self.add_processor(ProcessorFactory.from_config(self.pipeline.steps[key]))
-        self._check_inputs()
+        self._check_requirements()
+        self._check_inputs(self._starting_artifacts())
         if any(p.uses_llm and p.config.enabled for p in self.processors):
             assert self.llm is not None
             self.llm.check()
         return Pipeline(self.processors, self.metadata_collector)
 
-    def _check_inputs(self) -> None:
-        """Refuse a step whose input no earlier step or preloaded artifact provides.
-
-        A checkpoint's artifacts are not known before it is loaded, so a run that
-        resumes is not checked.
-        """
-        if self.context.checkpoint is not None:
+    def _check_requirements(self) -> None:
+        """Refuse steps whose packages are missing, naming every extra at once."""
+        missing = [
+            (p, p.missing_modules()) for p in self.processors if p.config.enabled
+        ]
+        missing = [(p, modules) for p, modules in missing if modules]
+        if not missing:
             return
-        available = {
-            ArtifactKey(kind, entry.name)
-            for kind, entries in self.context.preload.items()
-            for entry in entries
-        }
+        steps = ", ".join(f"{p.name} ({', '.join(m)})" for p, m in missing)
+        extras = sorted({p.extra for p, _ in missing if p.extra})
+        raise ConfigError(
+            f"packages of these steps are not installed: {steps}; run "
+            f"`uv sync {' '.join(f'--extra {extra}' for extra in extras)}`, "
+            "or `make setup` for every extra"
+        )
+
+    def _starting_artifacts(self) -> ArtifactManager:
+        if self.context.checkpoint is not None:
+            if self._resumed is None:
+                self._resumed = ProcessingContext.load_checkpoint(
+                    self.context.checkpoint
+                )
+            return self._resumed.artifact_manager
+        if self._preloaded is None:
+            self._preloaded = ArtifactManager.restore(self.context.preload)
+        return self._preloaded
+
+    def _check_inputs(self, artifacts: ArtifactManager) -> None:
+        """Refuse a step whose input no earlier step or starting artifact provides."""
+        available = artifacts.keys()
+        resumes = self.context.checkpoint is not None
         for processor in self.processors:
             if not processor.config.enabled:
                 continue
@@ -150,9 +223,18 @@ class PipelineBuilder:
                         f"step {processor.name}: input_artifacts.{name} names the "
                         f"{key.kind} artifact {key.name}, which nothing before it "
                         f"provides; available: {', '.join(names) or 'none'}; name an "
-                        "earlier step or an artifact of context.preload"
+                        "earlier step that writes or filters, or a starting artifact"
                     )
-            available.add(processor.config.get_output_key())
+            if not processor.registers_artifact:
+                continue
+            output = processor.config.get_output_key()
+            # A run that resumes writes again what its checkpoint already has.
+            if output in available and not resumes:
+                raise ConfigError(
+                    f"step {processor.name} would replace the {output.kind} "
+                    f"artifact {output.name} of context.preload; rename the step"
+                )
+            available.add(output)
 
     def build_context(self, working_dir: Path) -> ProcessingContext:
         """Return the context to start from: a checkpoint's, or a fresh one.
@@ -161,17 +243,21 @@ class PipelineBuilder:
             working_dir: where a fresh run writes; a resumed run keeps the directory
                 its checkpoint records.
         """
-        if self.context.checkpoint is not None:
-            return ProcessingContext.load_checkpoint(self.context.checkpoint)
+        artifacts = self._starting_artifacts()
+        config = {
+            "pipeline": self.pipeline.model_dump(mode="json"),
+            "context": self.context.model_dump(mode="json"),
+        }
+        if self._resumed is not None:
+            # The checkpoint describes the run that continues, not the one it was.
+            self._resumed.config = config
+            return self._resumed
         return ProcessingContext(
             working_dir=working_dir,
             step_id=-1,
             stage="initialized",
-            artifact_manager=ArtifactManager.restore(self.context.preload),
-            config={
-                "pipeline": self.pipeline.model_dump(mode="json"),
-                "context": self.context.model_dump(mode="json"),
-            },
+            artifact_manager=artifacts,
+            config=config,
         )
 
     def add_processor(self, processor: Processor[Any]) -> Self:
@@ -180,7 +266,7 @@ class PipelineBuilder:
             if self.llm is None:
                 raise ConfigError(
                     f"step {processor.name} ({processor.kind}) calls an LLM and "
-                    "none is configured; set llm.model, and LLM_API_KEY in .env"
+                    "none is configured; set LLM_MODEL_NAME and LLM_API_KEY in .env"
                 )
             processor.set_llm(self.llm)
         processor.set_metadata_collector(self.metadata_collector)

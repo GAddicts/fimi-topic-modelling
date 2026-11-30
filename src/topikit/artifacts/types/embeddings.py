@@ -6,6 +6,8 @@ from typing import Any, ClassVar
 import numpy as np
 from attrs import define
 
+from nuikit.errors import DataError
+
 from topikit.artifacts.base import Artifact, ArtifactConfig
 from topikit.artifacts.clients import NumpyClient
 from topikit.artifacts.clients.base import ArtifactClient
@@ -27,6 +29,13 @@ class EmbeddingsArtifact(Artifact[EmbeddingsArtifactConfig]):
 
     def get_data(self, *, ids: Sequence[int] | np.ndarray | None = None) -> np.ndarray:
         data = self.client.slice(self.client.load(self), self.config.indices)
-        if ids is not None:
-            data = data[ids]
-        return data
+        if ids is None:
+            return data
+        ids = np.asarray(ids)
+        outside = ids[(ids < 0) | (ids >= len(data))]
+        if len(outside):
+            raise DataError(
+                f"embeddings artifact {self.name} has {len(data)} rows, and a link "
+                f"names row {int(outside[0])}; rerun the step that wrote it"
+            )
+        return data[ids]

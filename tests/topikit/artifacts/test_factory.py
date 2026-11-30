@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 import pytest
+from pydantic import ValidationError
 
 from nuikit.errors import ConfigError
 
@@ -73,3 +74,39 @@ def test_clone_shares_the_file_and_leaves_the_source_unchanged(tmp_path):
         [1],
         [0, 1],
     )
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [np.array([2, 0]), pd.Index([2, 0]), [np.int64(2), np.int64(0)]],
+    ids=["array", "index", "numpy_ints"],
+)
+def test_clone_takes_rows_in_any_container_as_sorted_row_numbers(tmp_path, rows):
+    source = ArtifactFactory.build_and_save(
+        "clusters",
+        path=tmp_path / "c",
+        name="c",
+        data=pd.DataFrame({"cluster_id": [5, 6, 7]}),
+    )
+
+    subset = ArtifactFactory.clone(source, name="s", indices=rows)
+
+    assert (
+        subset.config.indices,
+        subset.config.model_dump(mode="json")["indices"],
+    ) == (
+        [0, 2],
+        [0, 2],
+    )
+
+
+def test_clone_with_a_value_its_config_refuses_fails_at_once(tmp_path):
+    source = ArtifactFactory.build_and_save(
+        "clusters",
+        path=tmp_path / "c",
+        name="c",
+        data=pd.DataFrame({"cluster_id": [5, 6]}),
+    )
+
+    with pytest.raises(ValidationError, match="a row twice"):
+        ArtifactFactory.clone(source, indices=[0, 0])

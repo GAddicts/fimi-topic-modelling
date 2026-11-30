@@ -21,7 +21,10 @@ class ParquetClient(ArtifactClient[pd.DataFrame]):
         if not isinstance(data, pd.DataFrame):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError(f"expected pd.DataFrame, got {type(data).__name__}")
         artifact.path.parent.mkdir(parents=True, exist_ok=True)
-        data.to_parquet(artifact.path, index=False)
+        # Tables are rewritten in place: an interrupted write must not truncate one.
+        part = artifact.path.with_name(artifact.path.name + ".part")
+        data.to_parquet(part, index=False)
+        part.replace(artifact.path)
 
     @classmethod
     def load(cls, artifact: Artifact[Any]) -> pd.DataFrame:
@@ -30,8 +33,22 @@ class ParquetClient(ArtifactClient[pd.DataFrame]):
                 f"artifact {artifact.name} has no file at {artifact.path}; "
                 "rerun the step that writes it, or fix its path under context.preload"
             )
-        return pd.read_parquet(artifact.path)
+        return _positional(pd.read_parquet(artifact.path))
 
     @classmethod
     def _slice(cls, data: pd.DataFrame, indices: list[int]) -> pd.DataFrame:
         return data.loc[list(indices)]
+
+
+def _positional(data: pd.DataFrame) -> pd.DataFrame:
+    """Return `data` indexed by row position, which is how artifacts identify rows.
+
+    `save` writes no index, so an index that a file was given elsewhere would name
+    other rows after the first rewrite. A named one is kept as a column.
+    """
+    if isinstance(data.index, pd.RangeIndex) and data.index.equals(
+        pd.RangeIndex(len(data))
+    ):
+        return data
+    keep = data.index.name is not None and data.index.name not in data.columns
+    return data.reset_index(drop=not keep)

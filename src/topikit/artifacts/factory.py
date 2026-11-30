@@ -28,7 +28,11 @@ class ArtifactFactory(ConfigurableFactory[Artifact[Any]]):
     @classmethod
     def clone(cls, source: Artifact[Any], **overrides: Any) -> Artifact[Any]:
         """Return a copy of `source` with config fields overridden, on the same file."""
-        return cls.from_config(source.config.model_copy(update=overrides))
+        # Validated again: `model_copy(update=...)` would take any value as it is.
+        config = source.config
+        return cls.from_config(
+            type(config).model_validate({**config.model_dump(), **overrides})
+        )
 
     @classmethod
     def build_and_save(

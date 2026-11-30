@@ -6,10 +6,14 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
+import rootutils
 from attrs import define, field
 
 from topikit.artifacts import ArtifactFactory, ArtifactKey, ArtifactManager
 from topikit.context import ProcessingContext
+
+# Sets PROJECT_ROOT, which configs/run.yaml reads, for tests that compose configs.
+rootutils.setup_root(__file__, indicator=".project-root")
 
 TEXTS = ["red apple", "green apple", "ripe apple", "fast car", "slow car", "old car"]
 # Two tight groups in the plane, in the order of TEXTS.
@@ -28,6 +32,7 @@ class FakeLLM:
     answers: list[dict[str, Any] | None]
     prompts: list[str] = field(factory=list)
     system_prompts: list[str] = field(factory=list)
+    tools: list[Mapping[str, Any]] = field(factory=list)
     checks: int = 0
 
     def check(self) -> None:
@@ -36,9 +41,14 @@ class FakeLLM:
     def call_tool(
         self, prompts: Sequence[str], *, system_prompt: str, tool: Mapping[str, Any]
     ) -> list[dict[str, Any] | None]:
+        if len(prompts) != len(self.answers):
+            raise AssertionError(
+                f"{len(self.answers)} scripted answers for {len(prompts)} prompts"
+            )
         self.prompts += prompts
         self.system_prompts.append(system_prompt)
-        return self.answers[: len(prompts)]
+        self.tools.append(tool)
+        return list(self.answers)
 
 
 @pytest.fixture

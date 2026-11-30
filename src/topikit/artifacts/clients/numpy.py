@@ -21,7 +21,11 @@ class NumpyClient(ArtifactClient[np.ndarray]):
         if not isinstance(data, np.ndarray):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError(f"expected np.ndarray, got {type(data).__name__}")
         artifact.path.parent.mkdir(parents=True, exist_ok=True)
-        np.save(artifact.path, data)
+        part = artifact.path.with_name(artifact.path.name + ".part")
+        # An open file: given a path, `np.save` would append .npy to it.
+        with part.open("wb") as file:
+            np.save(file, data)
+        part.replace(artifact.path)
 
     @classmethod
     def load(cls, artifact: Artifact[Any]) -> np.ndarray:

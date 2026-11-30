@@ -22,6 +22,7 @@ steps:
     n_components: 100
     min_dist: 0.1
     metric: cosine
+    random_state: ${seed}
     input_artifacts:
       messages: etl_output
       embeddings: minilm
@@ -69,7 +70,7 @@ steps:
       You are an expert analyst, respectful and honest, you are assistant me with cluster labeling.
       Use provided below list of categories as anchor and assign only one category to current cluster, don't rename it, write name as is from this list.
       If you can not assign topic then assign label Other. Think twice before labeling a cluster as Other.
-      Always return topic by calling {return_label} tool.
+      Always return topic by calling the return_label tool.
     user_prompt: |
       I have a cluster that contains the following documents:
       [DOCUMENTS]
@@ -80,7 +81,7 @@ steps:
       [CATEGORIES]
     tool_description:
       name: return_label
-      description: Return a concise, human-readable topic label.
+      description: Return the category of the cluster.
       parameters:
         type: object
         properties:
@@ -111,6 +112,7 @@ steps:
     n_components: 100
     min_dist: 0.1
     metric: cosine
+    random_state: ${seed}
     input_artifacts:
       messages: cwc_filter
       embeddings: minilm

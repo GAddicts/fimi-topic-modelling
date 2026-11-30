@@ -20,12 +20,15 @@ defaults:
 steps:
   sbert:
     name: minilm
+    model_name: sentence-transformers/all-MiniLM-L6-v2
+    model_revision: 1110a243fdf4706b3f48f1d95db1a4f5529b4d41
     device: ${device}
     input_artifacts:
       messages: etl_output
 
   cwc_umap:
     name: cwc_umap
+    random_state: ${seed}
     input_artifacts:
       messages: etl_output
       embeddings: minilm
@@ -56,7 +59,7 @@ steps:
       You are an expert analyst, respectful and honest, you are assistant me with cluster labeling.
       Use provided below list of categories as anchor and assign only one category to current cluster, don't rename it, write name as is from this list.
       If you can not assign topic then assign label Other. Think twice before labeling a cluster as Other.
-      Always return topic by calling {return_label} tool.
+      Always return topic by calling the return_label tool.
     user_prompt: |
       I have a cluster that contains the following documents:
       [DOCUMENTS]
@@ -83,6 +86,7 @@ steps:
 
   umap:
     name: umap
+    random_state: ${seed}
     input_artifacts:
       messages: cwc_filter
       embeddings: minilm

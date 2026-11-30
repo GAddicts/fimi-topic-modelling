@@ -8,6 +8,7 @@ from pydantic import Field, PositiveInt
 lazy from sentence_transformers import SentenceTransformer
 
 from nuikit.config import Schema
+from nuikit.errors import DataError
 
 from topikit.artifacts import ArtifactKey, EmbeddingsArtifact, MessagesArtifact
 from topikit.context import ProcessingContext
@@ -26,10 +27,10 @@ class SBERTEmbeddingConfig(TransformationProcessorConfig):
 
     output_artifact_type: ClassVar = EmbeddingsArtifact
 
-    model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
+    model_name: str = Field(description="Hugging Face Hub id, or a local folder")
     model_revision: str | None = Field(
-        default="1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
-        description="commit of model_name on the Hugging Face Hub; null: the latest",
+        description="commit of model_name on the Hub; null: the latest, which can "
+        "change between runs; set null for a local folder"
     )
     batch_size: PositiveInt = 32
     device: Literal["cpu", "cuda", "mps"] = Field(
@@ -77,6 +78,13 @@ class SBERTEmbedding(TransformationProcessor[SBERTEmbeddingConfig]):
             input_keys["messages"], return_data=True
         )
         texts = df[artifact.config.text_column].tolist()
+        n_not_text = sum(not isinstance(text, str) for text in texts)
+        if n_not_text:
+            raise DataError(
+                f"step {self.name}: {n_not_text} of {len(texts)} messages have no "
+                f"text in column {artifact.config.text_column}; drop them from "
+                f"{artifact.path}"
+            )
         log.info("texts_encoding", n_texts=len(texts), model=self.config.model_name)
 
         embeddings = self.model.encode(

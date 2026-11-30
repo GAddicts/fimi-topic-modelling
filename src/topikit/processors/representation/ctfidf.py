@@ -31,7 +31,8 @@ class CTFIDFRepresentationConfig(AugmentationProcessorConfig):
 
     seed_words: list[str] | None = Field(
         default=None,
-        description="lowercase words whose IDF is multiplied by seed_multiplier",
+        description="lowercase words whose IDF, when positive, is multiplied by "
+        "seed_multiplier",
     )
     seed_multiplier: float = Field(default=10.0, ge=1.0)
     bm25_weighting: bool = True
@@ -107,24 +108,20 @@ class CTFIDFRepresentation(AugmentationProcessor[CTFIDFRepresentationConfig]):
     ) -> tuple[ProcessorOutput | None, ProcessingContext]:
         joined_texts = self._prepare_input(input_keys, context)
 
-        counts = self.vectorizer.fit_transform(joined_texts["text"].to_list())
-        words = self.vectorizer.get_feature_names_out()
-
-        multiplier = None
-        if self.config.seed_words:
-            seeds = set(self.config.seed_words)
-            multiplier = np.array(
-                [self.config.seed_multiplier if word in seeds else 1 for word in words]
+        try:
+            counts = self.vectorizer.fit_transform(joined_texts["text"].to_list())
+        except ValueError as e:
+            # With one or two clusters, min_df and max_df can prune every word.
+            log.warning("no_words_left", n_clusters=len(joined_texts), error=str(e))
+            words: Any = np.array([], dtype=object)
+            top_words: list[list[str]] = [[] for _ in range(len(joined_texts))]
+        else:
+            words = self.vectorizer.get_feature_names_out()
+            ctfidf_matrix = self._fit_transform(counts, words)
+            log.info("ctfidf_fitted", shape=ctfidf_matrix.shape)
+            top_words = extract_top_words(
+                ctfidf_matrix, words, top_n=self.config.top_n_words
             )
-
-        # `fit` takes None as "no multiplier", which its annotation leaves out.
-        self._ctfidf_model = self.ctfidf_model.fit(counts, multiplier=multiplier)  # pyright: ignore[reportArgumentType]
-        ctfidf_matrix = self.ctfidf_model.transform(counts)  # pyright: ignore[reportArgumentType]
-        log.info("ctfidf_fitted", shape=ctfidf_matrix.shape)
-
-        top_words = extract_top_words(
-            ctfidf_matrix, words, top_n=self.config.top_n_words
-        )
 
         clusters_art = context.artifact_manager.get_table(input_keys["clusters"])
         clusters_art.add_columns(
@@ -136,6 +133,22 @@ class CTFIDFRepresentation(AugmentationProcessor[CTFIDFRepresentationConfig]):
         self.collect_metadata("vocabulary_size", len(words))
         self.collect_metadata("top_n_words", self.config.top_n_words)
         return None, context
+
+    def _fit_transform(self, counts: Any, words: np.ndarray) -> csr_matrix:
+        """Return the c-TF-IDF matrix of `counts`, with seed words boosted."""
+        # `fit` takes None as "no multiplier", which its annotation leaves out.
+        model = self.ctfidf_model.fit(counts, multiplier=None)  # pyright: ignore[reportArgumentType]
+        if self.config.seed_words:
+            seeds = set(self.config.seed_words)
+            is_seed = np.array([word in seeds for word in words])
+            # With BM25 weighting a very frequent word has a negative IDF, which a
+            # multiplier would push further down: such a seed word is left as it is.
+            # `_idf_diag` is the only place the fitted IDF can be read.
+            idf = model._idf_diag.diagonal()
+            multiplier = np.where(is_seed & (idf > 0), self.config.seed_multiplier, 1)
+            model = self.ctfidf_model.fit(counts, multiplier=multiplier)
+        self._ctfidf_model = model
+        return model.transform(counts)  # pyright: ignore[reportArgumentType, reportReturnType]
 
     def _prepare_input(
         self, input_keys: dict[str, ArtifactKey], context: ProcessingContext
@@ -157,12 +170,13 @@ def extract_top_words(
 ) -> list[list[str]]:
     """Return the `top_n` highest-scored words of each row, best first.
 
-    Words with a zero score are left out, so a row can give fewer.
+    Only words with a score above zero count, so a row can give fewer.
     """
     matrix = ctfidf_matrix.tocsr()
     results: list[list[str]] = []
     for start, end in itertools.pairwise(matrix.indptr):
         scores, columns = matrix.data[start:end], matrix.indices[start:end]
+        scores, columns = scores[scores > 0], columns[scores > 0]
         top_idx = np.argsort(scores)[-top_n:][::-1]
         results.append([str(feature_names[columns[i]]) for i in top_idx])
     return results

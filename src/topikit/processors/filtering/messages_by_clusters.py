@@ -4,6 +4,7 @@ from attrs import define
 from pydantic import Field
 
 from nuikit.config import Schema
+from nuikit.errors import ConfigError
 
 from topikit.artifacts import ArtifactKey, ClustersArtifact, MessagesArtifact
 from topikit.artifacts.types.dataframes import read_links
@@ -51,7 +52,14 @@ class MessagesByClustersFiltering(
             align_with=input_keys["messages"],
         )
 
-        kept_clusters = clusters_df.query(self.config.clusters_query)["cluster_id"]
+        try:
+            kept_clusters = clusters_df.query(self.config.clusters_query)["cluster_id"]
+        except Exception as e:
+            raise ConfigError(
+                f"step {self.name}: clusters_query `{self.config.clusters_query}` "
+                f"cannot be read: {e}; the clusters table has the columns "
+                f"{', '.join(map(str, clusters_df.columns))}"
+            ) from e
         links = read_links(messages_df, clusters_art.link_name)
         mask = links["id"].isin(kept_clusters.to_numpy()).to_numpy()
         kept = messages_df.index[mask].tolist()

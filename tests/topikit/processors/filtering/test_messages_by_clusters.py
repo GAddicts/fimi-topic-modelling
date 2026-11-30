@@ -1,5 +1,9 @@
 """`messages_by_clusters_filtering` keeps the messages of the clusters a query picks."""
 
+import pytest
+
+from nuikit.errors import ConfigError
+
 from topikit.artifacts import ArtifactKey
 from topikit.collectors import MetadataCollector
 from topikit.processors.factory import ProcessorFactory
@@ -26,3 +30,17 @@ def test_messages_of_clusters_that_fail_the_query_are_left_out(clustered):
         ["red apple", "green apple", "ripe apple"],
         {"in_messages": 6, "out_messages": 3, "filtered_ratio": 0.5},
     )
+
+
+def test_query_over_a_column_the_clusters_lack_names_the_columns_there_are(clustered):
+    step = ProcessorFactory.from_config(
+        {
+            "kind": "messages_by_clusters_filtering",
+            "name": "kept",
+            "clusters_query": "topic == 'x'",
+            "input_artifacts": {"messages": "etl_output", "clusters": "hdbscan"},
+        }
+    )
+
+    with pytest.raises(ConfigError, match="columns cluster_id, count"):
+        step.execute(clustered)

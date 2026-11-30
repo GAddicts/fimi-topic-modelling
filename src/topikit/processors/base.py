@@ -7,7 +7,7 @@ from typing import Any, ClassVar
 import structlog
 from attrs import define, field, frozen
 
-from nuikit.errors import ConfigError
+from nuikit.errors import DataError
 from nuikit.registry import Configurable
 
 from topikit.artifacts import ArtifactFactory, ArtifactKey
@@ -41,17 +41,15 @@ class Processor[C: ProcessorConfig](Configurable[C], ABC):
     # Modules the step imports when it runs.
     requires: ClassVar[tuple[str, ...]] = ()
     uses_llm: ClassVar[bool] = False
+    # False: the step only adds columns, so no artifact carries its name.
+    registers_artifact: ClassVar[bool] = True
 
     metadata_collector: MetadataCollector | None = field(default=None, init=False)
     llm: LLMClient | None = field(default=None, init=False)
 
-    def __attrs_post_init__(self) -> None:
-        missing = [m for m in self.requires if importlib.util.find_spec(m) is None]
-        if missing:
-            raise ConfigError(
-                f"step {self.name} ({self.kind}) needs {', '.join(missing)}, "
-                f"which is not installed; run `uv sync --extra {self.extra}`"
-            )
+    def missing_modules(self) -> list[str]:
+        """Return the modules of `requires` that are not installed."""
+        return [m for m in self.requires if importlib.util.find_spec(m) is None]
 
     @property
     def name(self) -> str:
@@ -92,6 +90,8 @@ class Processor[C: ProcessorConfig](Configurable[C], ABC):
 class AugmentationProcessor[C: AugmentationProcessorConfig](Processor[C], ABC):
     """Step that changes its primary input in place and makes no new artifact."""
 
+    registers_artifact: ClassVar[bool] = False
+
     def execute(self, context: ProcessingContext) -> ProcessingContext:
         input_keys = self.config.get_input_keys()
         _, context = self.process(input_keys, None, context)
@@ -103,7 +103,8 @@ class FilteringProcessor[C: AugmentationProcessorConfig](Processor[C], ABC):
     """Step that registers a subset of its primary input, a table, under its name.
 
     `process` returns `ProcessorOutput(data=<row indices to keep>)`. The subset
-    shares the input's file and is not linked to it.
+    shares the input's file and is not linked to it. A subset without rows is
+    refused.
     """
 
     def execute(self, context: ProcessingContext) -> ProcessingContext:
@@ -113,6 +114,11 @@ class FilteringProcessor[C: AugmentationProcessorConfig](Processor[C], ABC):
         output, context = self.process(input_keys, None, context)
         if output is None:
             raise TypeError(f"{type(self).__name__}.process must return the indices")
+        if len(output.data) == 0:
+            raise DataError(
+                f"step {self.name} keeps no messages, so the steps after it have "
+                "nothing to work on; loosen its query, or look at the step before it"
+            )
 
         primary_key = input_keys[self.config.get_primary_input()]
         primary, _ = context.artifact_manager.get_artifact(primary_key)

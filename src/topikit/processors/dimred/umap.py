@@ -1,6 +1,5 @@
 """`umap_dimred` step: reduces embeddings with UMAP, on GPU when cuML is there."""
 
-import importlib.util
 from typing import Any, ClassVar
 
 import structlog
@@ -34,8 +33,13 @@ class UMAPDimReductionConfig(TransformationProcessorConfig):
     n_components: int = Field(default=100, ge=2)
     min_dist: float = Field(default=0.1, ge=0.0, le=1.0)
     metric: str = "cosine"
+    random_state: int | None = Field(
+        default=42,
+        description="recipes pass the run's seed; null: umap-learn uses every core, "
+        "and the clusters differ from run to run",
+    )
     use_gpu: bool = Field(
-        default=True, description="true: cuML when it is installed, else umap-learn"
+        default=True, description="true: cuML when it imports, else umap-learn"
     )
 
     class InputArtifacts(Schema):
@@ -56,10 +60,13 @@ class UMAPDimReduction(TransformationProcessor[UMAPDimReductionConfig]):
     requires: ClassVar[tuple[str, ...]] = ("umap",)
 
     _model: Any = field(default=None, init=False)
+    _gpu: bool | None = field(default=None, init=False)
 
     @property
     def _use_gpu(self) -> bool:
-        return self.config.use_gpu and importlib.util.find_spec("cuml") is not None
+        if self._gpu is None:
+            self._gpu = self.config.use_gpu and _cuml_works()
+        return self._gpu
 
     @property
     def model(self) -> Any:
@@ -70,9 +77,15 @@ class UMAPDimReduction(TransformationProcessor[UMAPDimReductionConfig]):
                 "n_components": self.config.n_components,
                 "min_dist": self.config.min_dist,
                 "metric": self.config.metric,
+                "random_state": self.config.random_state,
             }
             log.info("model_initializing", gpu=self._use_gpu, **params)
-            self._model = cuml.UMAP(**params) if self._use_gpu else UMAP(**params)
+            if self._use_gpu:
+                self._model = cuml.UMAP(**params)
+            else:
+                # A seeded umap-learn runs on one core; saying so keeps it quiet.
+                n_jobs = -1 if self.config.random_state is None else 1
+                self._model = UMAP(**params, n_jobs=n_jobs)
         return self._model
 
     def process(
@@ -107,3 +120,12 @@ class UMAPDimReduction(TransformationProcessor[UMAPDimReductionConfig]):
         model_path.parent.mkdir(parents=True, exist_ok=True)
         joblib.dump(self._model, model_path)
         self.collect_metadata("model_path", model_path)
+
+
+def _cuml_works() -> bool:
+    """Return whether cuML and CuPy import; an install without CUDA does not."""
+    try:
+        _ = cuml.__name__, cp.__name__
+    except ImportError, OSError:
+        return False
+    return True

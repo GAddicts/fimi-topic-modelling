@@ -5,9 +5,10 @@ from typing import ClassVar
 import numpy as np
 import pytest
 from attrs import define
+from pydantic import ValidationError
 
 from nuikit.config import Schema
-from nuikit.errors import ConfigError
+from nuikit.errors import DataError
 
 from topikit.artifacts import ArtifactKey, EmbeddingsArtifact, MessagesArtifact
 from topikit.collectors import MetadataCollector
@@ -42,6 +43,14 @@ class _KeepOdd(FilteringProcessor[_FilterConfig]):
 
     def process(self, input_keys, output_key, context):
         return ProcessorOutput(data=[1, 3, 5]), context
+
+
+@define
+class _KeepNone(FilteringProcessor[_FilterConfig]):
+    kind: ClassVar[str] = "keep_none"
+
+    def process(self, input_keys, output_key, context):
+        return ProcessorOutput(data=[]), context
 
 
 @define
@@ -94,13 +103,33 @@ def test_filtering_registers_the_kept_rows_as_a_table_of_the_steps_name(context)
     assert kept.index.tolist() == [1, 3, 5]
 
 
-def test_step_whose_module_is_missing_names_the_extra_to_install():
+def test_step_reports_the_modules_it_needs_that_are_not_installed():
     config = _TransformConfig.model_validate(
         {"kind": "ones", "name": "reduce", **INPUTS}
     )
 
-    with pytest.raises(ConfigError, match="uv sync --extra gpu"):
-        _NeedsMissing(config)
+    assert (
+        _NeedsMissing(config).missing_modules(),
+        _Ones(config).missing_modules(),
+    ) == (
+        ["a_module_nobody_installed"],
+        [],
+    )
+
+
+def test_filter_that_keeps_no_rows_is_a_data_error_naming_the_step(context):
+    step = _KeepNone(
+        _FilterConfig.model_validate({"kind": "keep_none", "name": "none", **INPUTS})
+    )
+
+    with pytest.raises(DataError, match="step none keeps no messages"):
+        step.execute(context)
+
+
+@pytest.mark.parametrize("name", ["umap_0.1", "../x", "a:b", ""])
+def test_step_name_that_is_not_a_plain_folder_name_is_refused(name):
+    with pytest.raises(ValidationError, match="name"):
+        _FilterConfig.model_validate({"kind": "keep_odd", "name": name, **INPUTS})
 
 
 def test_step_reports_metadata_under_its_name_once_it_has_a_collector():

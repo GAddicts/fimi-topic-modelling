@@ -7,7 +7,7 @@ from typing import Any
 from attrs import define, field
 from pydantic import BaseModel, ValidationError
 
-from nuikit.errors import DataError
+from nuikit.errors import ConfigError, DataError
 
 from topikit.artifacts import ArtifactManager
 
@@ -54,7 +54,9 @@ class ProcessingContext:
         text = json.dumps(
             checkpoint.model_dump(mode="json"), indent=2, ensure_ascii=False
         )
-        path.write_text(text + "\n", encoding="utf-8")
+        part = path.with_name(path.name + ".part")
+        part.write_text(text + "\n", encoding="utf-8")
+        part.replace(path)
 
     @classmethod
     def load_checkpoint(cls, checkpoint_path: Path) -> ProcessingContext:
@@ -72,11 +74,19 @@ class ProcessingContext:
                 f"{e.error_count()} invalid fields; point context.checkpoint at a "
                 f"{CHECKPOINT_NAME} that a run wrote"
             ) from e
+        try:
+            manager = ArtifactManager.restore(checkpoint.artifact_manager)
+        except (ConfigError, ValidationError) as e:
+            raise DataError(
+                f"{checkpoint_path} lists an artifact that cannot be restored: "
+                f"{str(e).partition(chr(10))[0]}; point context.checkpoint at a "
+                f"{CHECKPOINT_NAME} that a run wrote"
+            ) from e
         return cls(
             working_dir=checkpoint.working_dir,
             step_id=checkpoint.step_id,
             stage=checkpoint.stage,
-            artifact_manager=ArtifactManager.restore(checkpoint.artifact_manager),
+            artifact_manager=manager,
             config=checkpoint.config,
         )
 

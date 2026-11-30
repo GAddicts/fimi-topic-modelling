@@ -2,6 +2,8 @@
 
 import numpy as np
 import pandas as pd
+import pytest
+from pydantic import ValidationError
 
 from topikit.artifacts import ArtifactKey
 from topikit.processors.factory import ProcessorFactory
@@ -74,3 +76,43 @@ def test_step_adds_the_selected_texts_of_each_cluster_to_the_clusters_table(clus
         True,
     )
     assert (docs[1], docs[-1]) == (["fast car", "slow car"], ["old car"])
+
+
+def test_fewer_candidates_than_texts_to_select_is_refused():
+    step = {
+        "kind": "mmr_message_selection",
+        "name": "mmr",
+        "nr_docs": 5,
+        "nr_candidates": 3,
+        "input_artifacts": {
+            "clusters": "hdbscan",
+            "messages": "etl_output",
+            "embeddings": "minilm",
+        },
+    }
+
+    with pytest.raises(ValidationError, match="at least nr_docs"):
+        ProcessorFactory.from_config(step)
+
+
+def test_running_again_with_another_quota_replaces_the_selected_texts(clustered):
+    def top_docs(nr_docs):
+        step = ProcessorFactory.from_config(
+            {
+                "kind": "mmr_message_selection",
+                "name": "mmr",
+                "nr_docs": nr_docs,
+                "input_artifacts": {
+                    "clusters": "hdbscan",
+                    "messages": "etl_output",
+                    "embeddings": "minilm",
+                },
+            }
+        )
+        context = step.execute(clustered)
+        _, clusters = context.artifact_manager.get_artifact(
+            ArtifactKey("clusters", "hdbscan"), return_data=True
+        )
+        return [len(docs) for docs in clusters["mmr:top_docs"]]
+
+    assert (top_docs(1), top_docs(3)) == ([1, 1, 1], [3, 2, 1])

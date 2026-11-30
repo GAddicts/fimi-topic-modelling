@@ -2,6 +2,7 @@
 
 from typing import Any, cast
 
+import pandas as pd
 import pytest
 from hydra import compose, initialize_config_dir
 from importlinter.cli import lint_imports
@@ -10,6 +11,7 @@ from omegaconf import OmegaConf
 from nuikit import configgen, registry
 
 from topikit import paths
+from topikit.builder import PipelineBuilder
 from topikit.config import GENERATED, MainConfig
 from topikit.processors.factory import ProcessorFactory
 
@@ -70,9 +72,61 @@ def test_import_layers_hold():
     assert lint_imports() == 0
 
 
-def test_every_hugging_face_model_default_is_pinned_to_a_commit():
-    for kind in ProcessorFactory.list_registered():
-        yaml = OmegaConf.load(paths.CONFIGS_DIR / ProcessorFactory.config_path(kind))
-        if OmegaConf.select(yaml, "model_name") is not None:
-            revision = OmegaConf.select(yaml, "model_revision")
-            assert revision is not None and len(revision) == 40, kind
+SHIPPED = {
+    "one_stage": ["pipeline/recipe=one_stage"],
+    "two_stage": ["pipeline/recipe=two_stage"],
+    "inline": [
+        "~pipeline/recipe",
+        "~pipeline/params",
+        "+pipeline/custom=example-inline",
+    ],
+}
+
+
+def _shipped(name: str, *overrides: str) -> MainConfig:
+    with initialize_config_dir(str(paths.CONFIGS_DIR)):
+        cfg = compose(config_name="run", overrides=[*SHIPPED[name], *overrides])
+    return cast("MainConfig", MainConfig.from_hydra(cfg))
+
+
+@pytest.mark.parametrize("name", SHIPPED)
+def test_every_shipped_pipeline_builds_with_each_input_provided(
+    name, tmp_path, fake_llm
+):
+    messages = tmp_path / "messages.parquet"
+    pd.DataFrame({"text": ["a"]}).to_parquet(messages, index=False)
+    cfg = _shipped(
+        name, f"context.preload.messages=[{{name: etl_output, path: {messages}}}]"
+    )
+
+    built = PipelineBuilder(cfg.pipeline, cfg.context, llm=fake_llm([])).build()
+
+    assert len(built.processors) == len(cfg.pipeline.execution_order)
+
+
+@pytest.mark.parametrize("name", SHIPPED)
+def test_every_shipped_model_is_pinned_to_a_commit(name):
+    steps: Any = _shipped(name).pipeline.steps.values()
+
+    revisions = [s.model_revision for s in steps if hasattr(s, "model_revision")]
+
+    assert revisions and all(len(revision) == 40 for revision in revisions)
+
+
+def test_every_step_a_params_file_tunes_is_a_step_of_a_recipe():
+    recipes = [_shipped(name).pipeline.steps for name in ("one_stage", "two_stage")]
+    known = {key for steps in recipes for key in steps}
+
+    for path in (paths.CONFIGS_DIR / "pipeline" / "params").glob("*.yaml"):
+        tuned = set(cast("Any", OmegaConf.load(path))["steps"])
+        assert tuned <= known, path.name
+
+
+def test_params_file_changes_the_values_of_the_recipe_it_is_laid_over():
+    daily = _shipped("two_stage", "pipeline/params=daily").pipeline.steps["hdbscan"]
+    weekly = _shipped("two_stage", "pipeline/params=weekly").pipeline.steps["hdbscan"]
+
+    assert (
+        cast("Any", daily).min_cluster_size,
+        cast("Any", weekly).min_cluster_size,
+    ) == (12, 20)

@@ -101,3 +101,43 @@ def test_serialized_manager_restores_the_same_artifacts(embedded):
         serialized,
         "embeddings",
     )
+
+
+def test_aligning_with_a_table_that_has_unlinked_rows_is_a_config_error(embedded):
+    manager = embedded.artifact_manager
+    partial = ArtifactFactory.build_and_save(
+        "embeddings",
+        path=embedded.working_dir / "partial",
+        name="partial",
+        data=np.ones((2, 1)),
+    )
+    manager.register(partial)
+    links = [None, None, {"id": 0}, {"id": 1}, None, None]
+    manager.get_table(MESSAGES).add_columns(
+        {"embeddings": links}, processor_name="partial"
+    )
+
+    with pytest.raises(ConfigError, match="4 of 6 rows"):
+        manager.get_artifact(
+            ArtifactKey("embeddings", "partial"), return_data=True, align_with=MESSAGES
+        )
+
+
+def test_artifact_whose_links_are_refused_is_not_registered(context):
+    manager = context.artifact_manager
+    artifact = ArtifactFactory.build_and_save(
+        "embeddings", path=context.working_dir / "e", name="e", data=np.ones((6, 1))
+    )
+
+    with pytest.raises(ValueError, match="1 values for 6 rows"):
+        manager.register(artifact, parent_key=MESSAGES, link_metadata=[{"id": 0}])
+
+    registered = manager.keys()
+    assert ArtifactKey("embeddings", "e") not in registered
+
+
+def test_entry_listed_under_another_kind_is_refused(tmp_path):
+    entry = {"kind": "messages", "name": "m", "path": tmp_path / "m.parquet"}
+
+    with pytest.raises(ConfigError, match="listed under embeddings"):
+        ArtifactManager.restore({"embeddings": [entry]})

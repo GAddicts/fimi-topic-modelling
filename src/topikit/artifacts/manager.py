@@ -3,6 +3,7 @@
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+import numpy as np
 from attrs import define, field
 
 from nuikit.errors import ConfigError
@@ -42,12 +43,12 @@ class ArtifactManager:
                     "every link_metadata item needs an id: [{'id': 10, ...}, ...]"
                 )
 
-        self._registry.setdefault(artifact.kind, []).append(artifact)
-
+        # Linked first: an artifact whose links were refused must not stay registered.
         if parent is not None and link_metadata is not None:
             parent.add_columns(
                 {artifact.kind: list(link_metadata)}, processor_name=artifact.name
             )
+        self._registry.setdefault(artifact.kind, []).append(artifact)
 
     def get_artifact(
         self,
@@ -83,10 +84,19 @@ class ArtifactManager:
                 f"to {align_with.kind} artifact {align_with.name}; "
                 "pass the table it was computed from"
             )
-        # TODO: validate the ids against the artifact's size; left as in the
-        # pipeline this was ported from.
-        ids = read_links(parent_df, found.link_name)["id"].to_numpy().astype(int)
-        return found, found.get_data(ids=ids)
+        ids = read_links(parent_df, found.link_name)["id"].to_numpy(dtype=float)
+        n_missing = int(np.isnan(ids).sum())
+        if n_missing:
+            raise ConfigError(
+                f"cannot align: {n_missing} of {len(ids)} rows of "
+                f"{align_with.kind} artifact {align_with.name} have no link to "
+                f"{key.kind} artifact {key.name}; pass the table it was computed from"
+            )
+        return found, found.get_data(ids=ids.astype(int))
+
+    def keys(self) -> set[ArtifactKey]:
+        """Return the key of every registered artifact."""
+        return {artifact.key for pool in self._registry.values() for artifact in pool}
 
     def get_table(self, key: ArtifactKey) -> TableArtifact[Any]:
         """Return the newest table registered under `key`, to link or add columns to."""
@@ -110,9 +120,15 @@ class ArtifactManager:
         manager = cls()
         for kind, entries in data.items():
             for entry in entries:
-                config = (
-                    entry if isinstance(entry, KindConfig) else {**entry, "kind": kind}
-                )
+                if isinstance(entry, KindConfig):
+                    config, listed = entry, entry.kind
+                else:
+                    config, listed = {**entry, "kind": kind}, entry.get("kind", kind)
+                if listed != kind:
+                    raise ConfigError(
+                        f"an artifact of kind {listed} is listed under {kind}; "
+                        "list it under its own kind"
+                    )
                 artifact = ArtifactFactory.from_config(config)
                 artifact.resolve_fields()
                 manager._registry.setdefault(kind, []).append(artifact)
