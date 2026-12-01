@@ -134,11 +134,21 @@ containers = ["topikit"]
 layers = [
     "cli",
     "config",
-    "builder",
     "pipeline",
-    "processors",
-    "context",
-    "artifacts | collectors | llm",
+    "llm",
     "paths",
+]
+exhaustive = true
+
+[[tool.importlinter.contracts]]
+name = "Pipeline layers: builder on top, artifacts and metadata at the bottom"
+type = "layers"
+containers = ["topikit.pipeline"]
+layers = [
+    "builder",
+    "runner",
+    "steps",
+    "context",
+    "artifacts | metadata",
 ]
 exhaustive = true

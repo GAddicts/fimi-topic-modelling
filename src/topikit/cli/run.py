@@ -22,9 +22,9 @@ from nuikit.errors import cli_boundary
 from nuikit.logging import configure_logging
 
 from topikit import paths
-from topikit.builder import PipelineBuilder
 from topikit.config import MainConfig
 from topikit.llm import openai
+from topikit.pipeline.builder import PipelineBuilder
 
 # Loads .env and sets PROJECT_ROOT for ${oc.env:...} in configs.
 rootutils.setup_root(__file__, indicator=".project-root")

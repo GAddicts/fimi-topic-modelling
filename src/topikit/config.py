@@ -8,10 +8,10 @@ from nuikit.config import Schema
 from nuikit.configgen import ConfigFile
 from nuikit.logging import LogFormat, LogLevel
 
-from topikit.builder import ContextConfig, PipelineConfig
 from topikit.llm import LLMConfig
-from topikit.processors.factory import ProcessorFactory
-from topikit.processors.representation.classification import CategoriesConfig
+from topikit.pipeline.builder import ContextConfig, PipelineConfig
+from topikit.pipeline.steps.factory import ProcessorFactory
+from topikit.pipeline.steps.representation.classification import CategoriesConfig
 
 
 class TaxonomyConfig(Schema):

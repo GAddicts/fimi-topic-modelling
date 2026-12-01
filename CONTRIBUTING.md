@@ -20,17 +20,20 @@ flowchart TD
     subgraph project["topikit"]
         cli["cli/<br/>one module per console script"]:::side
         config["config.py<br/>entry config schemas"]:::pure
-        builder["builder/<br/>configs into steps and a context"]:::side
-        pipeline["pipeline.py<br/>runs steps, checkpoints"]:::side
-        processors["processors/<br/>steps: embed, reduce, cluster,<br/>represent, select, filter"]:::side
-        context["context.py<br/>run state and its checkpoint"]:::side
-        artifacts["artifacts/<br/>records, clients, manager"]:::side
-        collectors["collectors/<br/>run metadata"]:::side
+        subgraph pipeline["pipeline/"]
+            builder["builder.py<br/>configs into steps and a context"]:::side
+            runner["runner.py<br/>runs steps, checkpoints"]:::side
+            steps["steps/<br/>embed, reduce, cluster,<br/>represent, select, filter"]:::side
+            context["context.py<br/>run state and its checkpoint"]:::side
+            artifacts["artifacts/<br/>records, clients, manager"]:::side
+            metadata["metadata.py<br/>run metadata"]:::side
+            builder --> runner --> steps --> context --> artifacts
+            steps --> metadata
+        end
         llm["llm/<br/>client interface, OpenAI client"]:::side
         paths["paths.py<br/>repository paths"]:::side
-        cli --> config --> builder --> pipeline --> processors --> context --> artifacts
-        processors --> collectors
-        processors --> llm
+        cli --> config --> builder
+        steps --> llm
         cli --> paths
     end
     nuikit["nuikit<br/>config, configgen, registry, errors,<br/>logging, runs, seeding"]:::kit
@@ -64,13 +67,14 @@ are not published.
 
 ## Import layers
 
-Dependencies point down: `cli` > `config` > `builder` > `pipeline` > `processors` > `context` >
-`artifacts | collectors | llm` > `paths`, and any layer may import `nuikit`.
-The import-linter contract in `pyproject.toml` enforces the order. It is exhaustive, so a new subpackage fails
-`make check` until it is placed in `layers`: a domain goes between `config` and `paths`, as a sibling of the domains
-it doesn't import or in a layer above them. A standalone subpackage (a proxy, a client) also gets a `forbidden`
-contract that keeps it from importing the rest of the package except `paths` (ARC-1). `llm` needs none: it sits
-in the lowest domain layer beside siblings it may not import, so the layers contract already isolates it.
+Dependencies point down: `cli` > `config` > `pipeline` > `llm` > `paths`, and inside `pipeline`: `builder` >
+`runner` > `steps` > `context` > `artifacts | metadata`. Any layer may import `nuikit`.
+Two import-linter contracts in `pyproject.toml` enforce the two orders. Both are exhaustive, so a new subpackage
+fails `make check` until it is placed in `layers`: a domain goes between `config` and `paths`, as a sibling of the
+domains it doesn't import or in a layer above them, and a part of the pipeline goes in the `topikit.pipeline`
+contract. A standalone subpackage (a proxy, a client) also gets a `forbidden` contract that keeps it from importing
+the rest of the package except `paths` (ARC-1). `llm` needs none: only `paths` is below it, so the layers contract
+already isolates it.
 
 ## Main run
 
@@ -120,12 +124,13 @@ configs/                  Hydra YAML; generated files say so in their first line
 src/topikit/
   cli/                    one module per console script: the composition roots
   config.py               entry config schemas + GENERATED (files `make configs` writes)
-  builder/                PipelineConfig, ContextConfig and the builder that turns them into objects
-  pipeline.py             runs the steps in order
-  processors/             base.py, base_config.py, factory.py, then one folder per category of step
-  context.py              ProcessingContext and its checkpoint file
-  artifacts/              base.py, factory.py, manager.py, clients/ (file formats), types/ (artifact kinds)
-  collectors/             MetadataCollector
+  pipeline/               everything a run is made of
+    builder.py            PipelineConfig, ContextConfig and the builder that turns them into objects
+    runner.py             Pipeline: runs the steps in order
+    steps/                base.py, base_config.py, factory.py, then one folder per category of step
+    context.py            ProcessingContext and its checkpoint file
+    artifacts/            base.py, factory.py, manager.py, clients/ (file formats), types/ (artifact kinds)
+    metadata.py           MetadataCollector
   llm/                    LLMClient protocol and LLMConfig (base.py), the OpenAI-compatible client
   paths.py                repository paths, from the .project-root marker
 tests/                    mirrors src/ module by module
@@ -168,13 +173,13 @@ class Square(Shape[SquareConfig]):  # The type argument binds Square.Config.
 
 This project has two families, and neither uses the `items/` folder (see Deviations):
 
-- `processors`: `ProcessorFactory` in `processors/factory.py`. A kind lives in `processors/<category>/<name>.py`
+- steps: `ProcessorFactory` in `pipeline/steps/factory.py`. A kind lives in `pipeline/steps/<category>/<name>.py`
   and its mirror at `configs/steps/<category>/<name>.yaml`, which `ProcessorFactory.config_files` lists in place
   of a `config_group`; each category's `__init__.py` imports its modules. Its config declares
   `input_artifacts: InputArtifacts`, whose fields are made with `artifact_input(<ArtifactClass>)`, exactly one of
   them `primary=True`; a transformation's config also sets `output_artifact_type`.
-- `artifacts`: `ArtifactFactory` in `artifacts/factory.py`, without a config group: artifacts are listed under
-  `context.preload` and in checkpoints, by kind. A kind lives in `artifacts/types/` and names its `client`.
+- artifacts: `ArtifactFactory` in `pipeline/artifacts/factory.py`, without a config group: artifacts are listed under
+  `context.preload` and in checkpoints, by kind. A kind lives in `pipeline/artifacts/types/` and names its `client`.
 
 `ShapeFactory.from_config({"kind": "square", "side_m": 2})` validates against `SquareConfig` and builds the item;
 `make configs` writes `configs/shape/square.yaml`, the file `shape=square` selects. The family's `__init__.py` imports
@@ -187,11 +192,11 @@ so they see every family even before any code uses it.
 |---|---|---|
 | a new family | `src/topikit/<family>/base.py` + `items/`, as nuikit lays one out | place it in the import-linter `layers`; `make configs` |
 | an entry config | a schema in `config.py` listed in `GENERATED` as `defaults/<command>.yaml`, and `configs/<command>.yaml` composing it | a `cli/<command>.py` and a console script |
-| a step | `src/topikit/processors/<category>/<name>.py`, with `extra` and `requires` if it needs an optional package | `make configs`; a new category also gets an `__init__.py` calling `import_submodules` and an import in `processors/__init__.py` |
+| a step | `src/topikit/pipeline/steps/<category>/<name>.py`, with `extra` and `requires` if it needs an optional package | `make configs`; a new category also gets an `__init__.py` calling `import_submodules` and an import in `pipeline/steps/__init__.py` |
 | a recipe | `configs/pipeline/recipe/<recipe>.yaml`, starting with `# @package pipeline` and composing `/steps/<category>/<step>@steps.<key>` | select it with `pipeline/recipe=<recipe>` |
 | a params overlay | `configs/pipeline/params/<name>.yaml`, starting with `# @package pipeline` | select it with `pipeline/params=<name>`; steps a recipe lacks are ignored |
 | a taxonomy | `configs/taxonomy/<project>.yaml` with `categories` and `seed_words` | select it with `taxonomy=<project>` |
-| an artifact kind | a class in `src/topikit/artifacts/types/`, imported in its `__init__.py` | a client in `artifacts/clients/` if the file format is new |
+| an artifact kind | a class in `src/topikit/pipeline/artifacts/types/`, imported in its `__init__.py` | a client in `pipeline/artifacts/clients/` if the file format is new |
 | an optional dependency | an extra in `[project.optional-dependencies]`, added to `all` | a module-level `lazy import` in the step |
 | a setting | a field with a default on the schema, described only if its name leaves something open (DOC-7) | `make configs` |
 
@@ -222,13 +227,13 @@ the `gh` CLI, makes the squash commit the PR title alone.
 ## Deviations
 
 - FAM-1 (nuikit): the families keep the layout of the pipeline they were ported from instead of `base.py` plus a
-  flat `items/`. `processors/` splits base, config bases and factory into `base.py`, `base_config.py` and
+  flat `items/`. `pipeline/steps/` splits base, config bases and factory into `base.py`, `base_config.py` and
   `factory.py`, and groups its kinds in category folders (`embedding/`, `dimred/`, `clustering/`, `representation/`,
-  `selection/`, `filtering/`); `artifacts/` keeps `factory.py` beside `base.py` and its kinds in `types/`. The
+  `selection/`, `filtering/`); `pipeline/artifacts/` keeps `factory.py` beside `base.py` and its kinds in `types/`. The
   grouping is by role in the pipeline, which a flat folder of kinds would lose.
 - FAM-4 / CFG-3 (nuikit): step mirrors are written to `configs/steps/<category>/<step>.yaml`, named after the
   module, not to `configs/<group>/<kind>.yaml`, so the configs keep the category folders of the code.
-- FAM-1 also: `artifacts/types/dataframes.py` registers two kinds, `messages` and `clusters`, which share the
+- FAM-1 also: `pipeline/artifacts/types/dataframes.py` registers two kinds, `messages` and `clusters`, which share the
   table base defined beside them.
 - STY-5: step classes keep their ported names without the `Processor` suffix (`HDBSCANClustering`,
   `SBERTEmbedding`); their base classes say which kind of processor each is. Each step config nests a schema named
@@ -240,5 +245,5 @@ the `gh` CLI, makes the squash commit the PR title alone.
 - LAY-5: the cuML GPU backend has no extra: RAPIDS is installed from its own index for a given CUDA version.
 - STY-6: the metadata key `execution_time_seconds` keeps the spelling of the ported pipeline's `ml.json`.
 - ARC-8: optional and heavy packages are imported at module level with `lazy import` (PEP 810, Python 3.15), not
-  inside functions; `lazy from` also breaks the import cycle between `artifacts/base.py` and its clients. `check-conventions` does not read the `lazy` keyword yet, but none of these packages is in its
+  inside functions; `lazy from` also breaks the import cycle between `pipeline/artifacts/base.py` and its clients. `check-conventions` does not read the `lazy` keyword yet, but none of these packages is in its
   list of heavy modules, so nothing is ignored in `[tool.conventions]`.

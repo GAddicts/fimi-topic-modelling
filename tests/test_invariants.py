@@ -11,9 +11,9 @@ from omegaconf import OmegaConf
 from nuikit import configgen, registry
 
 from topikit import paths
-from topikit.builder import PipelineBuilder
 from topikit.config import GENERATED, MainConfig
-from topikit.processors.factory import ProcessorFactory
+from topikit.pipeline.builder import PipelineBuilder
+from topikit.pipeline.steps.factory import ProcessorFactory
 
 # Required settings that are not text, by their key in a kind's mirror.
 REQUIRED_VALUES = {

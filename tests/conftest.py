@@ -9,8 +9,8 @@ import pytest
 import rootutils
 from attrs import define, field
 
-from topikit.artifacts import ArtifactFactory, ArtifactKey, ArtifactManager
-from topikit.context import ProcessingContext
+from topikit.pipeline.artifacts import ArtifactFactory, ArtifactKey, ArtifactManager
+from topikit.pipeline.context import ProcessingContext
 
 # Sets PROJECT_ROOT, which configs/run.yaml reads, for tests that compose configs.
 rootutils.setup_root(__file__, indicator=".project-root")
