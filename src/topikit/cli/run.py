@@ -3,7 +3,7 @@
 Usage:
 
     topikit-run                            # configs/run.yaml
-    topikit-run pipeline/recipe=two_stage  # another recipe of configs/pipeline/recipe/
+    topikit-run recipe=two_stage           # another recipe of configs/recipe/
     topikit-run seed=1 run_name=baseline   # Hydra overrides
 
 Writes runs/<run_name>/ with the resolved config and its provenance, a folder per

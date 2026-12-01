@@ -116,10 +116,10 @@ configs/                  Hydra YAML; generated files say so in their first line
   run.yaml                entry config of topikit-run: picks groups, holds this repo's choices
   defaults/run.yaml       every MainConfig setting with its default (generated)
   steps/<category>/<step>.yaml   every setting of one step kind with its default (generated)
-  pipeline/recipe/        hand-written recipes: which steps, their names, inputs and order
-  pipeline/params/        overlays of a recipe: cluster sizes for an amount of messages
-  pipeline/custom/        whole pipelines written inline, for experiments
-  taxonomy/               a project's categories and seed words, which recipes pass to steps
+  recipe/                 hand-written recipes: which steps, their names, inputs and order
+  params/                 overlays of a recipe: cluster sizes for an amount of messages
+  custom/                 whole pipelines written inline, for experiments
+  project/                what one project brings: its categories and seed words, which recipes pass to steps
   hydra/default.yaml      a run gets no Hydra files; the app writes runs/
 src/topikit/
   cli/                    one module per console script: the composition roots
@@ -193,9 +193,9 @@ so they see every family even before any code uses it.
 | a new family | `src/topikit/<family>/base.py` + `items/`, as nuikit lays one out | place it in the import-linter `layers`; `make configs` |
 | an entry config | a schema in `config.py` listed in `GENERATED` as `defaults/<command>.yaml`, and `configs/<command>.yaml` composing it | a `cli/<command>.py` and a console script |
 | a step | `src/topikit/pipeline/steps/<category>/<name>.py`, with `extra` and `requires` if it needs an optional package | `make configs`; a new category also gets an `__init__.py` calling `import_submodules` and an import in `pipeline/steps/__init__.py` |
-| a recipe | `configs/pipeline/recipe/<recipe>.yaml`, starting with `# @package pipeline` and composing `/steps/<category>/<step>@steps.<key>` | select it with `pipeline/recipe=<recipe>` |
-| a params overlay | `configs/pipeline/params/<name>.yaml`, starting with `# @package pipeline` | select it with `pipeline/params=<name>`; steps a recipe lacks are ignored |
-| a taxonomy | `configs/taxonomy/<project>.yaml` with `categories` and `seed_words` | select it with `taxonomy=<project>` |
+| a recipe | `configs/recipe/<recipe>.yaml`, starting with `# @package pipeline` and composing `/steps/<category>/<step>@steps.<key>` | select it with `recipe=<recipe>` |
+| a params overlay | `configs/params/<name>.yaml`, starting with `# @package pipeline` | select it with `params=<name>`; steps a recipe lacks are ignored |
+| a project | `configs/project/<project>.yaml`, starting with `# @package _global_`, with `taxonomy.categories` and `taxonomy.seed_words` | select it with `project=<project>` |
 | an artifact kind | a class in `src/topikit/pipeline/artifacts/types/`, imported in its `__init__.py` | a client in `pipeline/artifacts/clients/` if the file format is new |
 | an optional dependency | an extra in `[project.optional-dependencies]`, added to `all` | a module-level `lazy import` in the step |
 | a setting | a field with a default on the schema, described only if its name leaves something open (DOC-7) | `make configs` |

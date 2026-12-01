@@ -2,7 +2,7 @@
 # Inline pipeline for experiments: every step is written out here, with nothing
 # composed from configs/steps/, so one file shows all that runs. Select it in place of
 # a recipe and its params:
-#   topikit-run '~pipeline/recipe' '~pipeline/params' +pipeline/custom=example-inline
+#   topikit-run '~recipe' '~params' +custom=example-inline
 steps:
   sbert:
     kind: sbert_embedding

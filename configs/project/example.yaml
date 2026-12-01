@@ -1,0 +1,34 @@
+# @package _global_
+# Example project: copy it to project/<name>.yaml, name your messages file, write your
+# own categories and select it with `project=<name>`. A value that configs/run.yaml also
+# sets is taken from there, so what belongs to the project lives here only.
+context:
+  preload:
+    messages:
+      - name: etl_output  # the recipes read their messages under this name
+        # Steps add columns to this file: preload a copy.
+        path: ${oc.env:PROJECT_ROOT}/data/messages.parquet
+        text_column: text
+
+taxonomy:
+  categories:
+    # A cluster labelled with one of these is kept by the two-stage recipe, except `Other`.
+    topics:
+      "Economy and Prices": |
+        Messages about the cost of living, inflation, wages, taxes, budgets or trade.
+        Positive examples:
+          - "Fuel prices rose again this week and food follows."
+        Negative examples:
+          - "The national team won its qualifier last night."
+      "Elections and Parties": |
+        Messages about campaigns, candidates, parties, polls or voting.
+      "Other": |
+        Everything that fits none of the topics above, including clusters close to their
+        negative examples.
+
+    # A cluster labelled with one of these is dropped by the two-stage recipe.
+    topics_for_cleaning_with_clustering:
+      advertising: "Promotions, giveaways and other advertising with no topic."
+      foreign_news: "News about other countries with no link to the project's subject."
+
+  seed_words: [inflation, prices, wages, taxes, budget, election, candidate, party, poll, vote]

@@ -61,7 +61,7 @@ def test_step_that_cannot_be_built_leaves_no_run_directory(tmp_path, monkeypatch
     monkeypatch.delenv("LLM_MODEL_NAME", raising=False)
     cfg = _compose(
         tmp_path,
-        "pipeline/recipe=two_stage",
+        "recipe=two_stage",
     )
 
     with pytest.raises(SystemExit) as exit_info:

@@ -51,16 +51,16 @@ def test_every_kind_builds_from_its_generated_yaml_once_required_fields_are_set(
 @pytest.mark.parametrize("recipe", ["one_stage", "two_stage"])
 def test_every_recipe_composes_and_validates(recipe):
     with initialize_config_dir(str(paths.CONFIGS_DIR)):
-        cfg = compose(config_name="run", overrides=[f"pipeline/recipe={recipe}"])
+        cfg = compose(config_name="run", overrides=[f"recipe={recipe}"])
 
     assert MainConfig.from_hydra(cfg).pipeline.execution_order
 
 
 def test_inline_pipeline_composes_and_validates_without_a_recipe():
     overrides = [
-        "~pipeline/recipe",
-        "~pipeline/params",
-        "+pipeline/custom=example-inline",
+        "~recipe",
+        "~params",
+        "+custom=example-inline",
     ]
     with initialize_config_dir(str(paths.CONFIGS_DIR)):
         cfg = compose(config_name="run", overrides=overrides)
@@ -73,12 +73,12 @@ def test_import_layers_hold():
 
 
 SHIPPED = {
-    "one_stage": ["pipeline/recipe=one_stage"],
-    "two_stage": ["pipeline/recipe=two_stage"],
+    "one_stage": ["recipe=one_stage"],
+    "two_stage": ["recipe=two_stage"],
     "inline": [
-        "~pipeline/recipe",
-        "~pipeline/params",
-        "+pipeline/custom=example-inline",
+        "~recipe",
+        "~params",
+        "+custom=example-inline",
     ],
 }
 
@@ -117,14 +117,14 @@ def test_every_step_a_params_file_tunes_is_a_step_of_a_recipe():
     recipes = [_shipped(name).pipeline.steps for name in ("one_stage", "two_stage")]
     known = {key for steps in recipes for key in steps}
 
-    for path in (paths.CONFIGS_DIR / "pipeline" / "params").glob("*.yaml"):
+    for path in (paths.CONFIGS_DIR / "params").glob("*.yaml"):
         tuned = set(cast("Any", OmegaConf.load(path))["steps"])
         assert tuned <= known, path.name
 
 
 def test_params_file_changes_the_values_of_the_recipe_it_is_laid_over():
-    daily = _shipped("two_stage", "pipeline/params=daily").pipeline.steps["hdbscan"]
-    weekly = _shipped("two_stage", "pipeline/params=weekly").pipeline.steps["hdbscan"]
+    daily = _shipped("two_stage", "params=daily").pipeline.steps["hdbscan"]
+    weekly = _shipped("two_stage", "params=weekly").pipeline.steps["hdbscan"]
 
     assert (
         cast("Any", daily).min_cluster_size,

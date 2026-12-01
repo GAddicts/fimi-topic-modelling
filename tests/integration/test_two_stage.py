@@ -56,7 +56,7 @@ def test_two_stage_recipe_drops_the_unwanted_topic_and_clusters_the_rest_again(
             config_name="run",
             overrides=[
                 "run_name=t",
-                "pipeline/recipe=two_stage",
+                "recipe=two_stage",
                 f"context.preload.messages=[{{name: etl_output, path: {messages}}}]",
                 "pipeline.steps.cwc_umap.n_components=5",
                 "pipeline.steps.umap.n_components=5",

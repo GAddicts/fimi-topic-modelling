@@ -30,11 +30,11 @@ to release tags. A cloud session loads no plugins; there AGENTS.md sends Claude 
 ## Daily workflow
 
 1. Put a copy of your messages at `data/messages.parquet`, with a `text` column, or point `context.preload` in
-   `configs/run.yaml` at another file and column. Steps add columns to this file, so never preload the only copy.
+   your project file (`configs/project/`) at another file and column. Steps add columns to this file, so never preload the only copy.
    Rows are identified by their position: an index saved with the file is not kept, and a named one becomes a
    column.
 2. Run: `uv run topikit-run`, overriding anything Hydra-style:
-   `uv run topikit-run pipeline/recipe=two_stage pipeline/params=weekly device=cuda run_name=baseline`.
+   `uv run topikit-run recipe=two_stage params=weekly device=cuda run_name=baseline`.
 3. Results land in `runs/<run_name>/`: the resolved `config.yaml` (secrets masked), `run.json` (git SHA, dirty flag,
    argv, start time), a folder per step that writes an artifact, with its fitted model, `pipeline_checkpoint.json`
    and `metadata/ml.json`, which is also written when a step fails.
@@ -76,13 +76,13 @@ A run composes three groups and `device`:
 
 | group or key | selects | options |
 |---|---|---|
-| `pipeline/recipe` | the steps and their order | `one_stage`, `two_stage` |
-| `pipeline/params` | cluster sizes for an amount of messages, laid over the recipe | `daily`, `weekly`, `monthly` |
-| `taxonomy` | the categories and seed words of a project | `example`; copy it to `configs/taxonomy/<project>.yaml` |
+| `recipe` | the steps and their order | `one_stage`, `two_stage` |
+| `params` | cluster sizes for an amount of messages, laid over the recipe | `daily`, `weekly`, `monthly` |
+| `project` | the categories and seed words of a project | `example`; copy it to `configs/project/<project>.yaml` |
 | `device` | where the embedding model runs | `cpu`, `cuda`, `mps` |
 
-`configs/pipeline/custom/example-inline.yaml` is a whole pipeline written out in one file, for experiments:
-`uv run topikit-run '~pipeline/recipe' '~pipeline/params' +pipeline/custom=example-inline`.
+`configs/custom/example-inline.yaml` is a whole pipeline written out in one file, for experiments:
+`uv run topikit-run '~recipe' '~params' +custom=example-inline`.
 
 To resume, set `context.checkpoint=runs/<run_name>/pipeline_checkpoint.json` and switch the finished steps off with
 `pipeline.steps.<key>.enabled=false`; what a resumed or failed run writes is under
@@ -107,8 +107,8 @@ To change a value:
 |---|---|
 | one run | `key=value` on the command line; the run directory records it |
 | every run of this repo | `configs/run.yaml`, the entry config, below its `defaults:` list |
-| a recipe | `configs/pipeline/recipe/<recipe>.yaml`: the steps, their names, inputs and order |
-| a project's categories | `configs/taxonomy/<project>.yaml` |
+| a recipe | `configs/recipe/<recipe>.yaml`: the steps, their names, inputs and order |
+| a project's categories | `configs/project/<project>.yaml` |
 | the default itself | the schema, then `make configs` |
 
 Secrets go in `.env`, never on the command line, reach configs as `${oc.env:NAME,null}` and are typed

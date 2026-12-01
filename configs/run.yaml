@@ -1,20 +1,14 @@
 # Entry config of `topikit-run`: values set below change every run of this repo.
-# Every setting with its default: defaults/run.yaml (generated).
+# Every setting with its default: defaults/run.yaml (generated). `pipeline`, which that
+# file leaves out, comes from the recipe, params or custom group, and `taxonomy` from the
+# project group, which also names the project's messages file.
 defaults:
   - defaults/run@_here_
-  - taxonomy: example  # what your project looks for; write your own beside it
-  - pipeline/recipe: one_stage  # which steps run, and in what order
-  - pipeline/params: daily  # values tuned for an amount of messages, laid over the recipe
+  - project: example  # what your project looks for; write your own beside it
+  - recipe: one_stage  # which steps run, and in what order
+  - params: daily  # values tuned for an amount of messages, laid over the recipe
   - hydra: default
   - _self_
-
-context:
-  preload:
-    messages:
-      - name: etl_output  # the recipes read their messages under this name
-        # Steps add columns to this file: preload a copy.
-        path: ${oc.env:PROJECT_ROOT}/data/messages.parquet
-        text_column: text
 
 llm:
   model: ${oc.env:LLM_MODEL_NAME,null}
