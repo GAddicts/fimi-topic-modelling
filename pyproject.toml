@@ -28,7 +28,7 @@ sbert = ["sentence-transformers>=5"]
 umap = ["umap-learn>=0.5.9"]
 hdbscan = ["hdbscan>=0.8.44"]  # No 3.15 wheel yet: built from source, needs a C compiler.
 ctfidf = ["bertopic>=0.17"]
-llm = ["httpx2>=2", "openai>=3", "thefuzz>=0.22"]
+llm = ["litellm>=1.111.1", "tenacity>=9", "thefuzz>=0.22"]
 all = ["topikit[sbert,umap,hdbscan,ctfidf,llm]"]
 
 [project.scripts]

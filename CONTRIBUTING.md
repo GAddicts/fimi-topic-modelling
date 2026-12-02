@@ -30,7 +30,7 @@ flowchart TD
             builder --> runner --> steps --> context --> artifacts
             steps --> metadata
         end
-        llm["llm/<br/>client interface, OpenAI client"]:::side
+        llm["llm/<br/>client interface, litellm client"]:::side
         paths["paths.py<br/>repository paths"]:::side
         cli --> config --> builder
         steps --> llm
@@ -131,7 +131,7 @@ src/topikit/
     context.py            ProcessingContext and its checkpoint file
     artifacts/            base.py, factory.py, manager.py, clients/ (file formats), types/ (artifact kinds)
     metadata.py           MetadataCollector
-  llm/                    LLMClient protocol and LLMConfig (base.py), the OpenAI-compatible client
+  llm/                    LLMClient protocol and LLMConfig (base.py), the litellm client
   paths.py                repository paths, from the .project-root marker
 tests/                    mirrors src/ module by module
   test_invariants.py      configs compose and are fresh, kinds build, import layers hold

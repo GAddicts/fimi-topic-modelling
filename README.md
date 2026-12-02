@@ -69,8 +69,9 @@ steps whose packages are missing are listed with that command. UMAP and HDBSCAN 
 (`use_gpu`), whatever `device` says. With the same `seed`, messages and machine, a run gives the same clusters:
 recipes pass the seed to UMAP, which then works on one core (`random_state: null` trades that for speed).
 
-The `two_stage` recipe needs `LLM_MODEL_NAME` and `LLM_API_KEY` in `.env` (`LLM_BASE_URL` for an OpenAI-compatible
-endpoint), a model that supports forced tool calls, and a taxonomy of your own.
+The `two_stage` recipe needs `LLM_MODEL_NAME` in `.env` as litellm names it, provider first (`anthropic/<model>`,
+`gemini/<model>`, `openai/<model>`), the provider's key as `LLM_API_KEY` or its own variable, a model that supports
+forced tool calls, and a taxonomy of your own.
 
 A run composes three groups and `device`:
 

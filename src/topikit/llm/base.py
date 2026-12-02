@@ -12,20 +12,28 @@ class LLMConfig(Schema):
     """Settings of the chat model that steps call."""
 
     model: str | None = Field(
-        default=None, description="null: no LLM, steps that call one are refused"
+        default=None,
+        description="litellm model id, provider first: `anthropic/<model>`, "
+        "`gemini/<model>`, `openai/<model>`, the last also for a self-hosted "
+        "OpenAI-compatible server named by base_url; null: no LLM, steps that "
+        "call one are refused",
     )
     base_url: str | None = Field(
-        default=None, description="null: OPENAI_BASE_URL, else the OpenAI API"
+        default=None,
+        description="null: the provider's variable, such as OPENAI_BASE_URL or "
+        "ANTHROPIC_BASE_URL, else its own API",
     )
     api_key: SecretStr | None = Field(
         default=None,
-        description="required when model is set, also for an endpoint that checks none",
+        description="null: the variable the provider reads, such as "
+        "ANTHROPIC_API_KEY, GEMINI_API_KEY or OPENAI_API_KEY; a self-hosted server "
+        "that checks no key still needs any value",
     )
     max_concurrent_requests: PositiveInt = 128
     max_retries: NonNegativeInt = Field(
         default=5,
-        description="per request, by the openai client: connection errors, "
-        "timeouts, 408, 409, 429 and 5xx",
+        description="per request, by litellm; it pauses, longer each time, only "
+        "after a 429",
     )
 
     @field_validator("model", "base_url", "api_key", mode="before")

@@ -23,14 +23,14 @@ from nuikit.logging import configure_logging
 
 from topikit import paths
 from topikit.config import MainConfig
-from topikit.llm import openai
+from topikit.llm import litellm
 from topikit.pipeline.builder import PipelineBuilder
 
 # Loads .env and sets PROJECT_ROOT for ${oc.env:...} in configs.
 rootutils.setup_root(__file__, indicator=".project-root")
 
 # Libraries that log every HTTP request or progress line at info level.
-QUIET_LOGGERS = ("httpx", "httpx2", "urllib3", "BERTopic")
+QUIET_LOGGERS = ("httpx", "LiteLLM", "urllib3", "BERTopic")
 
 log = structlog.stdlib.get_logger()
 
@@ -46,7 +46,7 @@ def main(dict_cfg: DictConfig) -> None:
 
     # Built before the run directory exists: a step that cannot be built, a missing
     # input file or an input that nothing provides leaves no run.
-    llm = openai.from_config(cfg.llm) if cfg.pipeline.uses_llm else None
+    llm = litellm.from_config(cfg.llm) if cfg.pipeline.uses_llm else None
     builder = PipelineBuilder(cfg.pipeline, cfg.context, llm=llm)
     pipeline = builder.build()
 

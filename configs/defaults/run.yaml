@@ -12,8 +12,8 @@ context:
   checkpoint: null  # pipeline_checkpoint.json whose artifacts and run directory the steps continue from, instead of preload; steps it already ran run again and overwrite their output unless `enabled: false`; a new runs/<run_name>/ gets only config.yaml and run.json; null: start fresh
 
 llm:
-  model: null  # null: no LLM, steps that call one are refused
-  base_url: null  # null: OPENAI_BASE_URL, else the OpenAI API
-  api_key: null  # required when model is set, also for an endpoint that checks none
+  model: null  # litellm model id, provider first: `anthropic/<model>`, `gemini/<model>`, `openai/<model>`, the last also for a self-hosted OpenAI-compatible server named by base_url; null: no LLM, steps that call one are refused
+  base_url: null  # null: the provider's variable, such as OPENAI_BASE_URL or ANTHROPIC_BASE_URL, else its own API
+  api_key: null  # null: the variable the provider reads, such as ANTHROPIC_API_KEY, GEMINI_API_KEY or OPENAI_API_KEY; a self-hosted server that checks no key still needs any value
   max_concurrent_requests: 128
-  max_retries: 5  # per request, by the openai client: connection errors, timeouts, 408, 409, 429 and 5xx
+  max_retries: 5  # per request, by litellm; it pauses, longer each time, only after a 429
