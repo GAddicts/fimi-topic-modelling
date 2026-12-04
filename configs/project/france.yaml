@@ -1,0 +1,89 @@
+# @package _global_
+# The October 2026 protests in France: news chunks and a fixed sample of social posts.
+context:
+  preload:
+    messages:
+      - name: etl_output
+        path: ${oc.env:PROJECT_ROOT}/data/messages.parquet
+        text_column: text
+
+taxonomy:
+  categories:
+    topics:
+      "Protests and strikes": |
+        Marches, demonstrations, strikes, school and university blockades, calls to
+        mobilise, turnout and union action in France.
+        Positive examples:
+          - "Half a million people marched across France on 17 October."
+          - "Les lycéens bloquent leurs établissements pour la troisième journée."
+        Negative examples:
+          - "Farmers protest in Spain over EU subsidies."
+      "Riots, police and violence": |
+        Clashes, riots, looting, arson, police violence, arrests, injuries and court
+        cases linked to the protests, including the Limoges town hall fire.
+        Positive examples:
+          - "La mairie de Limoges a été incendiée dans la nuit."
+          - "Police used tear gas against students outside the school."
+        Negative examples:
+          - "A man was arrested for a robbery unrelated to any protest."
+      "Cost of living and budget": |
+        Prices, fuel, rent, wages, taxes, pensions, the state budget and cuts that
+        people give as reasons for the protests.
+        Positive examples:
+          - "On ne peut plus payer l'essence et le loyer."
+        Negative examples:
+          - "Bitcoin rose above its record this week."
+      "Education and youth": |
+        Schools, teachers, students, exams, education funding and the young
+        generation as actors of the movement.
+        Positive examples:
+          - "Teachers in Créteil walk out over class sizes."
+      "Government and political actors": |
+        Macron, the prime minister, ministers, parties, the National Assembly,
+        resignation calls, the 2027 election and statements of French politicians
+        about the protests.
+        Positive examples:
+          - "Mélenchon appelle Macron à céder ou partir."
+          - "Le Pen leads the polls for 2027 after the riots."
+      "Foreign reactions and interference": |
+        Reactions of foreign governments, leaders and media, claims about foreign
+        involvement, disinformation, and links drawn to Ukraine, Russia, Iran, the
+        US or the EU.
+        Positive examples:
+          - "Zakharova said France is sliding into chaos."
+          - "Who is behind the riots? A global network funds the chaos."
+      "Migration, Islam and identity": |
+        Messages that tie the protests or riots to immigrants, Muslims, identity or
+        national decline.
+        Positive examples:
+          - "The rioters are migrants who hate France."
+      "Protests elsewhere in Europe": |
+        Protests in other countries that are compared with or linked to France.
+        Positive examples:
+          - "Protests sweep across Europe after France."
+      "Other": |
+        Everything that fits none of the topics above, including clusters close to
+        their negative examples.
+
+    topics_for_cleaning_with_clustering:
+      advertising: "Promotions, discounts, giveaways, product offers and spam."
+      entertainment: "Music, films, celebrities, games and memes with no link to the protests."
+      sports: "Sport results, players and matches."
+      unrelated_news: "News about other countries or subjects with no link to France or the protests."
+      bots_and_requests: "Requests to bots such as Grok, moderation notices and automatic messages."
+
+  seed_words:
+    - manifestation
+    - grève
+    - blocage
+    - lycéens
+    - police
+    - émeutes
+    - Limoges
+    - Macron
+    - budget
+    - protest
+    - riots
+    - strike
+    - students
+    - France
