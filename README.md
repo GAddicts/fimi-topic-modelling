@@ -79,7 +79,7 @@ A run composes three groups and `device`:
 |---|---|---|
 | `recipe` | the steps and their order | `one_stage`, `two_stage` |
 | `params` | cluster sizes for an amount of messages, laid over the recipe | `daily`, `weekly`, `monthly` |
-| `project` | the categories and seed words of a project | `example`; copy it to `configs/project/<project>.yaml` |
+| `project` | the categories and seed words of a project | `example`, `france`; copy one to `configs/project/<project>.yaml` |
 | `device` | where the embedding model runs | `cpu`, `cuda`, `mps` |
 
 `configs/custom/example-inline.yaml` is a whole pipeline written out in one file, for experiments:
