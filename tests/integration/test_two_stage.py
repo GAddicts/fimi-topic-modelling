@@ -50,7 +50,7 @@ def test_two_stage_recipe_drops_the_unwanted_topic_and_clusters_the_rest_again(
     messages = tmp_path / "messages.parquet"
     pd.DataFrame({"text": texts}).to_parquet(messages, index=False)
     monkeypatch.setattr(paths, "RUNS_DIR", tmp_path / "runs")
-    monkeypatch.setattr(run.openai, "from_config", lambda config: _DropsCooking())
+    monkeypatch.setattr(run.litellm, "from_config", lambda config: _DropsCooking())
     with initialize_config_dir(str(paths.CONFIGS_DIR)):
         cfg = compose(
             config_name="run",
